@@ -410,10 +410,12 @@ export default {
       if (!items.some(item => item.key === inspectedKey.value)) clearRecord()
     }
 
-    // A compared item whose label was clicked, shown in its record below the multi viewer
+    // A compared item whose label was clicked, shown in its record below the multi viewer,
+    // which needs the room of the normal viewer beside the compared items
     const inspectItem = (item) => {
       setRecord(viewerProvider.value, item, item.regionId, item.protoclusterNumber)
       inspectedKey.value = item.key
+      focusViewer()
     }
 
     // One selected hit is shown in its record; several are compared side by side
