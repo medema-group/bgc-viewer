@@ -426,11 +426,13 @@ export default {
         ? findProtoclusterAnnotation(focusedProtocluster.value)
         : null
       if (protocluster) {
+        // Zoomed to first: the zoom filters the tracks to what is in view. Drawn before it,
+        // a new viewer would draw every feature of the record, unfiltered as it has no view yet.
+        zoomToSpan(protocluster.start, protocluster.end, duration)
         // Selected as a click on it would, so its details show and its genes are highlighted
         selectedAnnotation.value = protocluster
         updateAnnotationHighlighting()
         updateViewer()
-        zoomToSpan(protocluster.start, protocluster.end, duration)
         return
       }
       const region = props.regions.find(r => r.id === selectedRegion.value)
