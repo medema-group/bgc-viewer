@@ -1,12 +1,25 @@
 // Tracks of the multi view: one per selected region or protocluster, each shifted to
-// start at position 0, so items from different records line up at their starts.
+// start at position 0, so items from different records line up at their starts. A track
+// shows the item's genes, or its genes in grey with their Pfam domains on top.
 import type { AnnotationData, DrawingPrimitive, TrackData, TrackViewerData } from '@/TrackViewer'
-import type { Feature } from './dataProviders/types'
+import type { Feature, PfamColorMap } from './dataProviders/types'
 import type { MultiViewItem } from './searchNavigation'
 import { parseLocation } from '@/utils/location'
 
-/** The feature types the multi view shows. */
-export const MULTI_VIEW_FEATURE_TYPES = ['CDS']
+/** What the tracks show: the genes, or the genes with their Pfam domains. */
+export type MultiViewMode = 'genes' | 'domains'
+
+/** The feature types each mode shows. */
+export const MULTI_VIEW_FEATURE_TYPES: Record<MultiViewMode, string[]> = {
+  genes: ['CDS'],
+  domains: ['CDS', 'PFAM_domain']
+}
+
+/** The genes under domains are grey, so the domains stand out. */
+export const MUTED_GENE_FILL = '#e0e0e0'
+export const MUTED_GENE_STROKE = '#9e9e9e'
+/** The colour of domains the colour map has none for. */
+export const DEFAULT_DOMAIN_COLOR = '#000000'
 
 /** Qualifiers the multi view does not need, left out of the fetched features. */
 export const MULTI_VIEW_EXCLUDED_QUALIFIERS = ['translation']
@@ -29,36 +42,101 @@ export function featureLabel(feature: Feature): string {
     || feature.type
 }
 
-function cdsAnnotation(item: MultiViewItem, trackId: string, feature: Feature, index: number): AnnotationData | null {
+/** A Pfam domain's accession without its version, e.g. 'PF00457', as the colour map has them. */
+export function pfamAccession(feature: Feature): string | null {
+  const qualifiers = feature.qualifiers || {}
+  const id = qualifiers.db_xref?.find((ref: string) => /^(PFAM:)?PF\d+/.test(ref))?.replace('PFAM:', '')
+    || qualifiers.inference?.[0]?.match(/PFAM:([^,\s]+)/)?.[1]
+    || qualifiers.note?.[0]?.match(/PF\d+/)?.[0]
+  return id ? id.split('.')[0] : null
+}
+
+// A feature's place in its item: shifted to start at 0, and cut at the item's edges.
+// Null for features outside the item.
+function placeInItem(item: MultiViewItem, feature: Feature) {
   const location = parseLocation(feature.location)
   if (!location) return null
-
-  // A gene that sticks out of the item is cut at its edges, which stay at 0 and its length
   const start = Math.max(location.start, item.start) - item.start
   const end = Math.min(location.end, item.end) - item.start
   if (end <= start) return null
+  return { location, start, end }
+}
+
+const positionText = (item: MultiViewItem, location: { start: number; end: number; strand?: string | null }) =>
+  `${(location.start + 1).toLocaleString()}–${location.end.toLocaleString()}${location.strand ? ` (${location.strand})` : ''} in ${escapeHtml(item.recordId)}`
+
+function cdsAnnotation(item: MultiViewItem, trackId: string, feature: Feature, index: number, muted: boolean): AnnotationData | null {
+  const place = placeInItem(item, feature)
+  if (!place) return null
+  const { location, start, end } = place
 
   const label = featureLabel(feature)
   const product = feature.qualifiers?.product?.[0]
-  const strand = location.strand ? ` (${location.strand})` : ''
   return {
     id: `${trackId}:cds:${index}`,
     trackId,
     type: 'arrow',
-    classes: ['feature-cds', `gene-type-${feature.qualifiers?.gene_kind?.[0] || 'other'}`],
+    // Grey genes leave out their kind's class, whose colour would show through otherwise
+    classes: muted ? ['feature-cds'] : ['feature-cds', `gene-type-${feature.qualifiers?.gene_kind?.[0] || 'other'}`],
     label,
     start,
     end,
     direction: location.strand === '+' ? 'right' : location.strand === '-' ? 'left' : undefined,
-    stroke: 'black',
+    ...(muted ? { fill: MUTED_GENE_FILL, stroke: MUTED_GENE_STROKE } : { stroke: 'black' }),
     tooltip: [
       `<strong>${escapeHtml(label)}</strong>`,
       ...(product && product !== label ? [escapeHtml(product)] : []),
       escapeHtml(item.label),
-      `${(location.start + 1).toLocaleString()}–${location.end.toLocaleString()}${strand} in ${escapeHtml(item.recordId)}`
+      positionText(item, location)
     ].join('<br/>'),
     data: feature
   }
+}
+
+function domainAnnotation(
+  item: MultiViewItem,
+  trackId: string,
+  feature: Feature,
+  index: number,
+  colors: PfamColorMap
+): AnnotationData | null {
+  const place = placeInItem(item, feature)
+  if (!place) return null
+  const { location, start, end } = place
+
+  const qualifiers = feature.qualifiers || {}
+  const accession = pfamAccession(feature)
+  const name = qualifiers.aSDomain?.[0] || accession || 'Pfam domain'
+  const description = qualifiers.description?.[0]
+  const color = (accession && colors[accession]) || DEFAULT_DOMAIN_COLOR
+  return {
+    id: `${trackId}:pfam:${index}`,
+    trackId,
+    type: 'box',
+    classes: ['feature-pfam'],
+    label: name,
+    start,
+    end,
+    // As high as the gene arrows' bodies, which are half the track high, to cover them
+    heightFraction: 0.5,
+    fill: color,
+    stroke: color,
+    tooltip: [
+      `<strong>${escapeHtml(name)}</strong>${accession ? ` (${escapeHtml(accession)})` : ''}`,
+      ...(description ? [escapeHtml(description)] : []),
+      ...(qualifiers.locus_tag?.[0] ? [`in ${escapeHtml(qualifiers.locus_tag[0])}`] : []),
+      ...(qualifiers.evalue?.[0] ? [`E-value ${escapeHtml(qualifiers.evalue[0])}`] : []),
+      escapeHtml(item.label),
+      positionText(item, location)
+    ].join('<br/>'),
+    data: feature
+  }
+}
+
+export interface MultiViewOptions {
+  mode?: MultiViewMode
+  /** Colours of Pfam domains by accession. */
+  pfamColors?: PfamColorMap
 }
 
 /**
@@ -67,8 +145,10 @@ function cdsAnnotation(item: MultiViewItem, trackId: string, feature: Feature, i
  */
 export function buildMultiViewData(
   items: MultiViewItem[],
-  featuresOf: (item: MultiViewItem) => Feature[] | undefined
+  featuresOf: (item: MultiViewItem) => Feature[] | undefined,
+  { mode = 'genes', pfamColors = {} }: MultiViewOptions = {}
 ): TrackViewerData {
+  const withDomains = mode === 'domains'
   const tracks: TrackData[] = []
   const annotations: AnnotationData[] = []
   const primitives: DrawingPrimitive[] = []
@@ -87,11 +167,20 @@ export function buildMultiViewData(
       stroke: 'black',
       opacity: 1
     })
-    ;(featuresOf(item) ?? []).forEach((feature, index) => {
+    const features = featuresOf(item) ?? []
+    // The domains come after the genes, so they are drawn on top of them
+    features.forEach((feature, index) => {
       if (feature.type !== 'CDS') return
-      const annotation = cdsAnnotation(item, trackId, feature, index)
+      const annotation = cdsAnnotation(item, trackId, feature, index, withDomains)
       if (annotation) annotations.push(annotation)
     })
+    if (withDomains) {
+      features.forEach((feature, index) => {
+        if (feature.type !== 'PFAM_domain') return
+        const annotation = domainAnnotation(item, trackId, feature, index, pfamColors)
+        if (annotation) annotations.push(annotation)
+      })
+    }
   })
 
   return { tracks, annotations, primitives }

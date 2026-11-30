@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildMultiViewData, rangeKey } from '@/services/multiView'
+import {
+  DEFAULT_DOMAIN_COLOR,
+  MUTED_GENE_FILL,
+  buildMultiViewData,
+  pfamAccession,
+  rangeKey
+} from '@/services/multiView'
 import { canMultiSelect, multiViewItemFromHit, type MultiViewItem } from '@/services/searchNavigation'
 import type { Feature, ProtoclusterSearchHit, RegionSearchHit } from '@/services/dataProviders/types'
 
@@ -100,5 +106,54 @@ describe('buildMultiViewData', () => {
     const [item] = items
     const unsafe = buildMultiViewData([item], () => [cds('[1000:1200](+)', '<b>x</b>')])
     expect(unsafe.annotations[0].tooltip).not.toContain('<b>x</b>')
+  })
+
+  describe('with domains', () => {
+    const domain = (location: string, accession: string | null, name: string): Feature => ({
+      type: 'PFAM_domain',
+      location,
+      qualifiers: {
+        aSDomain: [name],
+        ...(accession ? { db_xref: [`${accession}.20`] } : {}),
+        description: ['Some <domain>'],
+        locus_tag: ['a1']
+      }
+    })
+    const withDomains = buildMultiViewData(
+      [items[0]],
+      () => [
+        domain('[1100:1300](+)', 'PF00109', 'PKS_KS'),
+        cds('[1000:1600](+)', 'a1'),
+        domain('[2900:3200](-)', null, 'Unknown'),
+        domain('[5000:5200](-)', 'PF00109', 'Outside')
+      ],
+      { mode: 'domains', pfamColors: { PF00109: '#123456' } }
+    )
+
+    it('shows the genes in grey, under their domains in the domain colours', () => {
+      expect(withDomains.annotations.map(a => [a.type, a.label, a.start, a.end, a.fill])).toEqual([
+        ['arrow', 'a1', 0, 600, MUTED_GENE_FILL],
+        ['box', 'PKS_KS', 100, 300, '#123456'],
+        ['box', 'Unknown', 1900, 2000, DEFAULT_DOMAIN_COLOR]
+      ])
+      // The gene kind's colour would show through the grey
+      expect(withDomains.annotations[0].classes).toEqual(['feature-cds'])
+      expect(withDomains.annotations[1].tooltip).toContain('(PF00109)')
+      expect(withDomains.annotations[1].tooltip).not.toContain('<domain>')
+    })
+
+    it('leaves the domains out when showing genes', () => {
+      const genes = buildMultiViewData([items[0]], () => [domain('[1100:1300](+)', 'PF00109', 'PKS_KS'), cds('[1000:1600](+)', 'a1')])
+      expect(genes.annotations.map(a => a.label)).toEqual(['a1'])
+    })
+  })
+})
+
+describe('pfamAccession', () => {
+  it('reads the accession without its version from the feature', () => {
+    expect(pfamAccession({ type: 'PFAM_domain', location: '', qualifiers: { db_xref: ['PF00457.20'] } })).toBe('PF00457')
+    expect(pfamAccession({ type: 'PFAM_domain', location: '', qualifiers: { db_xref: ['PFAM:PF00457.20'] } })).toBe('PF00457')
+    expect(pfamAccession({ type: 'PFAM_domain', location: '', qualifiers: { inference: ['protein motif:PFAM:PF00550.27'] } })).toBe('PF00550')
+    expect(pfamAccession({ type: 'PFAM_domain', location: '', qualifiers: {} })).toBeNull()
   })
 })

@@ -1,16 +1,24 @@
 <template>
   <div class="multi-region-viewer">
-    <p class="multi-summary">
-      Genes of {{ items.length }} {{ unit }}, each from its start; click a label to show it in its record, drag it to reorder
-      <span v-if="loading" class="multi-status" role="status">
-        · Loading {{ loadedCount.toLocaleString() }} of {{ items.length.toLocaleString() }}...
-      </span>
-    </p>
+    <div class="multi-bar">
+      <p class="multi-summary">
+        {{ withDomains ? 'Genes and Pfam domains' : 'Genes' }} of {{ items.length }} {{ unit }}, each from its start;
+        click a label to show it in its record, drag it to reorder
+        <span v-if="loading" class="multi-status" role="status">
+          · Loading {{ loadedCount.toLocaleString() }} of {{ items.length.toLocaleString() }}...
+        </span>
+      </p>
+      <label class="switch" title="Show the Pfam domains on the genes, which are then grey">
+        <input v-model="withDomains" type="checkbox" role="switch">
+        <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+        Pfam domains
+      </label>
+    </div>
 
     <div ref="viewerContainer" class="viewer-container"></div>
 
     <div v-if="failures.length" class="error" role="alert">
-      <p>Could not load the genes of {{ failures.length }} {{ failures.length === 1 ? 'item' : 'items' }}:</p>
+      <p>Could not load the features of {{ failures.length }} {{ failures.length === 1 ? 'item' : 'items' }}:</p>
       <ul>
         <li v-for="failure in failures" :key="failure.label">{{ failure.label }}: {{ failure.error }}</li>
       </ul>
@@ -20,15 +28,16 @@
 
 <script setup lang="ts">
 // Several regions or protoclusters, possibly of different records, compared in one
-// track viewer: one CDS track each, shifted to start at 0. Only the features in the
-// items' extents are fetched, of the shown types, in batches, so large selections
-// never load whole records into the browser. Fetched features are kept while the
-// viewer lives, so changing the selection only fetches what is new. Clicking a
-// track's label asks for its item to be inspected in the record viewer.
+// track viewer: one track each, shifted to start at 0, with the item's genes, or with
+// its genes in grey and their Pfam domains on top. Only the features in the items'
+// extents are fetched, of the shown types, in batches, so large selections never load
+// whole records into the browser. Fetched features are kept by type while the viewer
+// lives, so changing the selection or showing the domains only fetches what is new.
+// Clicking a track's label asks for its item to be inspected in the record viewer.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { TrackViewer } from '@/TrackViewer'
 import type { TrackLabelMode } from '@/TrackViewer'
-import type { Feature, FeatureRangeProvider } from '@/services/dataProviders/types'
+import type { Feature, FeatureRangeProvider, PfamColorMap } from '@/services/dataProviders/types'
 import type { MultiViewItem } from '@/services/searchNavigation'
 import {
   MULTI_VIEW_EXCLUDED_QUALIFIERS,
@@ -37,12 +46,16 @@ import {
   itemLength,
   rangeKey
 } from '@/services/multiView'
+import type { MultiViewMode } from '@/services/multiView'
 
 /** Most ranges fetched in one request; the tracks fill in after each. */
 const BATCH_SIZE = 50
+/** Where the choice to show domains is kept for the next visit. */
+const MODE_KEY = 'bgc-viewer-multi-view-mode'
 
 const props = withDefaults(defineProps<{
-  dataProvider: FeatureRangeProvider
+  /** Fetches the features; its Pfam colour map, if it has one, colours the domains. */
+  dataProvider: FeatureRangeProvider & { getPfamColorMap?: () => Promise<PfamColorMap> }
   items: MultiViewItem[]
   /** What the items are, for the summary: 'region' or 'protocluster'. */
   itemKind?: string
@@ -58,12 +71,29 @@ const emit = defineEmits<{
   (event: 'inspect', item: MultiViewItem): void
 }>()
 
+const readMode = (): MultiViewMode => {
+  try {
+    return localStorage.getItem(MODE_KEY) === 'domains' ? 'domains' : 'genes'
+  } catch {
+    return 'genes'
+  }
+}
+
+const mode = ref<MultiViewMode>(readMode())
+const withDomains = computed({
+  get: () => mode.value === 'domains',
+  set: on => { mode.value = on ? 'domains' : 'genes' }
+})
+const types = computed(() => MULTI_VIEW_FEATURE_TYPES[mode.value])
+
 const viewerContainer = ref<HTMLElement | null>(null)
 const loading = ref(false)
-/** Features by range key; errors by range key for ranges whose record failed to load. */
-const features = new Map<string, Feature[]>()
+/** Features by range key and type; errors by range key for ranges whose record failed to load. */
+const features = new Map<string, Map<string, Feature[]>>()
 const errors = ref(new Map<string, string>())
 const loadedCount = ref(0)
+let pfamColors: PfamColorMap = {}
+let pfamColorsLoaded = false
 let viewer: TrackViewer | null = null
 let viewerLength = 0
 // The track order and label modes chosen in the viewer, kept when it is made anew
@@ -77,8 +107,21 @@ const failures = computed(() => props.items
   .filter(item => errors.value.has(rangeKey(item)))
   .map(item => ({ label: item.label, error: errors.value.get(rangeKey(item)) })))
 
+/** The shown types not fetched yet for an item's range. */
+const missingTypes = (item: MultiViewItem) => {
+  const fetched = features.get(rangeKey(item))
+  return types.value.filter(type => !fetched?.has(type))
+}
+
+/** The fetched features of the shown types of an item; undefined until they are all there. */
+const featuresOf = (item: MultiViewItem) => {
+  const fetched = features.get(rangeKey(item))
+  if (!fetched || missingTypes(item).length > 0) return undefined
+  return types.value.flatMap(type => fetched.get(type) ?? [])
+}
+
 const countLoaded = () => {
-  loadedCount.value = props.items.filter(item => features.has(rangeKey(item)) || errors.value.has(rangeKey(item))).length
+  loadedCount.value = props.items.filter(item => missingTypes(item).length === 0 || errors.value.has(rangeKey(item))).length
 }
 
 // The domain spans the longest item; a viewer is made anew when that changes, and
@@ -110,46 +153,76 @@ function render() {
     viewer.setSelectedTrack(props.inspectedKey)
     viewerLength = length
   }
-  viewer.setData(buildMultiViewData(props.items, item => features.get(rangeKey(item))))
+  viewer.setData(buildMultiViewData(props.items, featuresOf, { mode: mode.value, pfamColors }))
 }
 
 watch(() => props.inspectedKey, key => viewer?.setSelectedTrack(key))
+
+// The colours are fetched once, the first time domains are shown
+async function loadPfamColors() {
+  if (pfamColorsLoaded || !props.dataProvider.getPfamColorMap) return
+  pfamColorsLoaded = true
+  try {
+    pfamColors = await props.dataProvider.getPfamColorMap()
+  } catch {
+    // The domains then get the default colour
+  }
+}
 
 async function load() {
   const request = ++loadRequest
   render()
   countLoaded()
 
-  // Each range once, however many items share it
-  const missing = [...new Map(props.items
-    .filter(item => !features.has(rangeKey(item)))
-    .map(item => [rangeKey(item), item])).values()]
-  if (missing.length === 0) {
+  // Each range once, however many items share it, grouped by the types it lacks: after
+  // showing the domains, the ranges of earlier items only lack those
+  const missing = new Map<string, { types: string[], ranges: Map<string, MultiViewItem> }>()
+  props.items.forEach(item => {
+    const lacking = missingTypes(item)
+    if (lacking.length === 0) return
+    const key = lacking.join(',')
+    if (!missing.has(key)) missing.set(key, { types: lacking, ranges: new Map() })
+    missing.get(key)!.ranges.set(rangeKey(item), item)
+  })
+  const needsColors = mode.value === 'domains' && !pfamColorsLoaded
+  if (missing.size === 0 && !needsColors) {
     loading.value = false
     return
   }
 
   loading.value = true
   try {
-    for (let i = 0; i < missing.length; i += BATCH_SIZE) {
-      const batch = missing.slice(i, i + BATCH_SIZE)
-      const results = await props.dataProvider.getFeaturesInRanges(batch, {
-        types: MULTI_VIEW_FEATURE_TYPES,
-        excludeQualifiers: MULTI_VIEW_EXCLUDED_QUALIFIERS
-      })
-      // Features are kept even when the selection changed meanwhile; they may be asked again
-      const failed = new Map(errors.value)
-      results.forEach(result => {
-        if (result.error) failed.set(rangeKey(result), result.error)
-        else {
-          features.set(rangeKey(result), result.features)
-          failed.delete(rangeKey(result))
-        }
-      })
-      errors.value = failed
+    if (needsColors) {
+      await loadPfamColors()
       if (request !== loadRequest) return
       render()
-      countLoaded()
+    }
+    for (const { types: lacking, ranges } of missing.values()) {
+      const items = [...ranges.values()]
+      for (let i = 0; i < items.length; i += BATCH_SIZE) {
+        const batch = items.slice(i, i + BATCH_SIZE)
+        const results = await props.dataProvider.getFeaturesInRanges(batch, {
+          types: lacking,
+          excludeQualifiers: MULTI_VIEW_EXCLUDED_QUALIFIERS
+        })
+        // Features are kept even when the selection changed meanwhile; they may be asked again
+        const failed = new Map(errors.value)
+        results.forEach(result => {
+          const key = rangeKey(result)
+          if (result.error) {
+            failed.set(key, result.error)
+            return
+          }
+          if (!features.has(key)) features.set(key, new Map())
+          const byType = features.get(key)!
+          lacking.forEach(type => byType.set(type, result.features.filter(feature => feature.type === type)))
+          failed.delete(key)
+        })
+        errors.value = failed
+        if (request !== loadRequest) return
+        render()
+        countLoaded()
+      }
     }
   } catch (error: any) {
     if (request !== loadRequest) return
@@ -161,6 +234,15 @@ async function load() {
 }
 
 watch(() => props.items.map(item => `${item.key}@${rangeKey(item)}`).join('\n'), () => { void load() })
+
+watch(mode, value => {
+  try {
+    localStorage.setItem(MODE_KEY, value)
+  } catch {
+    // The choice then lasts while the viewer is open
+  }
+  void load()
+})
 
 onMounted(() => { void load() })
 
@@ -181,10 +263,72 @@ onUnmounted(() => {
   flex-direction: column;
 }
 
+.multi-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
 .multi-summary {
-  margin: 0 0 6px;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   color: #52616d;
   font-size: 12px;
+}
+
+/* A switch: a checkbox drawn as a sliding thumb */
+.switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  color: #30434f;
+  cursor: pointer;
+  font-size: 12px;
+  user-select: none;
+}
+
+.switch input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.switch-track {
+  position: relative;
+  width: 26px;
+  height: 14px;
+  border-radius: 7px;
+  background: #b9c4cc;
+  transition: background 0.15s;
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s;
+}
+
+.switch input:checked + .switch-track {
+  background: #1976d2;
+}
+
+.switch input:checked + .switch-track .switch-thumb {
+  transform: translateX(12px);
+}
+
+.switch input:focus-visible + .switch-track {
+  outline: 2px solid #1976d2;
+  outline-offset: 2px;
 }
 
 .multi-status {

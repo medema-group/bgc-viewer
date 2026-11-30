@@ -19,18 +19,24 @@ const item = (record: string, region: number, start: number, end: number): Multi
 
 const items = [item('recA', 1, 1000, 3000), item('recB', 2, 0, 1000)]
 
+// Each range has a gene at its start, with a domain in it; the provider returns the types asked
 function fakeProvider() {
   return {
-    getFeaturesInRanges: vi.fn(async (ranges: FeatureRange[], _options?: FeatureRangeOptions) =>
+    getFeaturesInRanges: vi.fn(async (ranges: FeatureRange[], options?: FeatureRangeOptions) =>
       ranges.map(range => ({
         ...range,
-        features: [{ type: 'CDS', location: `[${range.start}:${range.start + 500}](+)`, qualifiers: { locus_tag: [`${range.entryId}-g1`] } }]
-      })))
+        features: [
+          { type: 'CDS', location: `[${range.start}:${range.start + 500}](+)`, qualifiers: { locus_tag: [`${range.entryId}-g1`] } },
+          { type: 'PFAM_domain', location: `[${range.start + 100}:${range.start + 300}](+)`, qualifiers: { aSDomain: ['PKS_KS'], db_xref: ['PF00109.30'] } }
+        ].filter(feature => !options?.types || options.types.includes(feature.type))
+      }))),
+    getPfamColorMap: vi.fn(async () => ({ PF00109: '#123456' }))
   }
 }
 
 describe('MultiRegionViewer', () => {
   beforeEach(() => {
+    localStorage.clear()
     global.ResizeObserver = vi.fn().mockImplementation(() => ({ observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() }))
   })
   afterEach(() => {
@@ -70,6 +76,47 @@ describe('MultiRegionViewer', () => {
     await flushPromises()
     expect(provider.getFeaturesInRanges).toHaveBeenCalledTimes(2)
     expect(provider.getFeaturesInRanges.mock.calls[1][0].map(range => range.entryId)).toEqual(['recC.json:recC'])
+    wrapper.unmount()
+  })
+
+  it('shows the domains on grey genes with the switch, fetching only the domains of shown ranges', async () => {
+    const { wrapper, provider } = await mountViewer()
+    const domains = () => wrapper.findAll('.element.feature-pfam')
+    expect(domains()).toHaveLength(0)
+
+    await wrapper.get('input[role="switch"]').setValue(true)
+    await flushPromises()
+    expect(provider.getFeaturesInRanges).toHaveBeenCalledTimes(2)
+    const [ranges, options] = provider.getFeaturesInRanges.mock.calls[1]
+    expect(ranges).toHaveLength(2)
+    expect(options).toEqual({ types: ['PFAM_domain'], excludeQualifiers: ['translation'] })
+    expect(provider.getPfamColorMap).toHaveBeenCalledOnce()
+    expect(wrapper.get('.multi-summary').text()).toMatch(/^Genes and Pfam domains of 2 regions/)
+    expect(domains()).toHaveLength(2)
+    expect((domains()[0].element.querySelector('rect:not(.annotation-backdrop)') as SVGRectElement).style.fill).toBe('#123456')
+
+    // Switching back and forth needs nothing new; a new item needs both types
+    await wrapper.get('input[role="switch"]').setValue(false)
+    await flushPromises()
+    expect(domains()).toHaveLength(0)
+    await wrapper.get('input[role="switch"]').setValue(true)
+    await wrapper.setProps({ items: [...items, item('recC', 3, 500, 900)] })
+    await flushPromises()
+    expect(provider.getFeaturesInRanges).toHaveBeenCalledTimes(3)
+    expect(provider.getFeaturesInRanges.mock.calls[2][1]).toEqual({ types: ['CDS', 'PFAM_domain'], excludeQualifiers: ['translation'] })
+    expect(provider.getPfamColorMap).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
+  it('remembers showing the domains', async () => {
+    const first = await mountViewer()
+    await first.wrapper.get('input[role="switch"]').setValue(true)
+    await flushPromises()
+    first.wrapper.unmount()
+
+    const { wrapper, provider } = await mountViewer()
+    expect((wrapper.get('input[role="switch"]').element as HTMLInputElement).checked).toBe(true)
+    expect(provider.getFeaturesInRanges.mock.calls[0][1]).toEqual({ types: ['CDS', 'PFAM_domain'], excludeQualifiers: ['translation'] })
     wrapper.unmount()
   })
 
