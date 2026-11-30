@@ -49,14 +49,14 @@
               :label="item.search.label"
               :compact="view === 'card'"
               :active="view === 'card' && item.id === focusedWindowId"
-              :viewing="viewingWindow === item.id"
+              :viewing="viewingWindows.includes(item.id)"
               :can-choose-index="!isPublicMode"
               @expand="focusWindow(item.id)"
               @minimize="focusViewer"
               @close="closeSearch(item.id)"
               @duplicate="workspace.duplicateSearch(item.id)"
               @update:label="item.search.label = $event"
-              @select-hits="handleSearchSelected(item.search, $event)"
+              @select-hits="(hits, options) => handleSearchSelected(item.search, hits, options)"
               @open-index="indexDialogOpen = true"
             />
             <LoadedWindow
@@ -65,17 +65,17 @@
               :class="view === 'normal' ? 'focused' : 'docked'"
               :records="loadedRecords.records.value"
               :regions="loadedRecords.regions.value"
-              :selected-key="selectedLoadedKey"
+              :selected-keys="selectedLoadedKeys"
               :loading="loadedRecords.loading.value"
               :error="loadedRecords.error.value"
               :compact="view === 'card'"
               :active="view === 'card' && item.id === focusedWindowId"
-              :viewing="viewingWindow === item.id"
+              :viewing="viewingWindows.includes(item.id)"
               @expand="focusWindow(item.id)"
               @minimize="focusViewer"
               @load="loadDialogOpen = true"
               @select="handleLoadedSelected"
-              @select-region="handleLoadedRegionSelected"
+              @select-regions="handleLoadedRegionsSelected"
               @remove-source="handleRemoveSource"
             />
           </template>
@@ -93,7 +93,7 @@
         <header class="viewer-header" @click="!viewerFocused && hasView && focusViewer()">
           <h2>Viewer</h2>
           <span v-if="hasMulti" class="viewer-subject">
-            <strong>{{ multiItems.length }} {{ multiKind }}s</strong>
+            <strong>{{ multiCountText }}</strong>
             <span class="viewer-file"> · from {{ multiRecordCount }} {{ multiRecordCount === 1 ? 'record' : 'records' }}</span>
           </span>
           <span v-else-if="hasRecord" class="viewer-subject">
@@ -128,8 +128,6 @@
         <div v-if="hasView" class="viewer-body" :class="{ split: hasMulti && hasRecord }">
           <section v-if="hasMulti" class="viewer-pane multi-pane" aria-label="Compared items">
             <MultiRegionViewer
-              :key="viewerKey"
-              :data-provider="viewerProvider"
               :items="multiItems"
               :item-kind="multiKind"
               :inspected-key="inspectedKey"
@@ -164,7 +162,7 @@
         </div>
         <p v-else-if="viewerFocused" class="placeholder">
           Pick a result in one of the windows above to view it here, or tick several regions
-          or protoclusters to compare their genes.
+          or protoclusters, in any of the windows, to compare their genes.
         </p>
       </section>
     </main>
@@ -218,12 +216,13 @@ import SearchWindow from './components/SearchWindow.vue'
 import { EXTERNAL_SOURCES } from './services/externalSources'
 import { BGCViewerAPIProvider } from '@/services/dataProviders'
 import {
+  canMultiSelect,
   multiViewItemFromHit,
   protoclusterNumberFromHit,
   recordSelectionFromHit,
   regionIdFromHit
 } from '@/services/searchNavigation'
-import { UPLOAD_SOURCE, useLoadedRecords } from '@/composables/useLoadedRecords'
+import { UPLOAD_SOURCE, multiViewItemFromLoadedRegion, useLoadedRecords } from '@/composables/useLoadedRecords'
 import { LOADED_WINDOW, VIEWER, useWorkspace } from '@/composables/useWorkspace'
 
 // The viewer is remounted per provider, so a record never loads through the previous one.
@@ -286,7 +285,8 @@ export default {
     const workspace = useWorkspace(() => apiProvider, { storage })
     const loadedRecords = useLoadedRecords()
     const loadDialogOpen = ref(false)
-    const selectedLoadedKey = ref(null)
+    // The keys of the selected loaded record, or of the selected loaded regions
+    const selectedLoadedKeys = ref([])
     const loadedLevel = ref('region')
 
     // The windows in screen order: the searches, then the loaded data when there is any
@@ -322,8 +322,8 @@ export default {
       return { gridTemplateRows: `repeat(${windows.value.length + 1}, auto) minmax(0, 1fr)` }
     })
 
-    // The window whose result the viewer shows, marked in its compact card
-    const viewingWindow = ref(null)
+    // The windows whose results the viewer shows, marked in their compact cards
+    const viewingWindows = ref([])
 
     // The viewed record and the provider it comes from
     const viewerProvider = ref(null)
@@ -336,14 +336,28 @@ export default {
     // The region the viewer is zoomed to, for its header
     const viewedRegionId = ref('')
     const hasRecord = computed(() => Boolean(viewerProvider.value && currentRecordId.value))
-    // Several selected regions or protoclusters are compared instead of one record being shown
+    // Several selected regions or protoclusters, of any windows, are compared instead of one
+    // record being shown; each item brings the provider of its source
     const multiItems = ref([])
-    const multiKind = ref('region')
     // The key of the compared item shown in the record viewer, if any
     const inspectedKey = ref(null)
-    const hasMulti = computed(() => Boolean(viewerProvider.value && multiItems.value.length))
+    const hasMulti = computed(() => multiItems.value.length > 0)
     const hasView = computed(() => hasRecord.value || hasMulti.value)
-    const multiRecordCount = computed(() => new Set(multiItems.value.map(item => item.entryId)).size)
+    const multiRecordCount = computed(() =>
+      new Set(multiItems.value.map(item => `${providerKey(item.provider)}:${item.entryId}`)).size)
+    const plural = (count, word) => `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`
+    // What the compared items are: regions, protoclusters, or both
+    const multiKind = computed(() => {
+      const protoclusters = multiItems.value.filter(item => item.protoclusterNumber != null).length
+      if (protoclusters === 0) return 'region'
+      return protoclusters === multiItems.value.length ? 'protocluster' : 'item'
+    })
+    const multiCountText = computed(() => {
+      const protoclusters = multiItems.value.filter(item => item.protoclusterNumber != null).length
+      const regions = multiItems.value.length - protoclusters
+      return [regions && plural(regions, 'region'), protoclusters && plural(protoclusters, 'protocluster')]
+        .filter(Boolean).join(' and ')
+    })
     const viewedRegionLabel = computed(() => {
       const region = viewedRegionId.value.replace(/^region_/, 'region ')
       if (region && initialProtoclusterNumber.value != null && viewedRegionId.value === initialRegionId.value) {
@@ -351,12 +365,6 @@ export default {
       }
       return region
     })
-
-    // Only one result is selected at a time, across all windows
-    const clearSelections = () => {
-      workspace.searches.value.forEach(({ search }) => { search.state.selectedHits = [] })
-      selectedLoadedKey.value = null
-    }
 
     // The record viewer's record, cleared without touching the compared items
     const clearRecord = () => {
@@ -373,8 +381,6 @@ export default {
       viewerKey.value = ''
       clearRecord()
       multiItems.value = []
-      viewingWindow.value = null
-      clearSelections()
     }
 
     // Shows a record in the record viewer, leaving the compared items as they are
@@ -402,72 +408,125 @@ export default {
 
     // Compares several items in the multi viewer. The record viewer only stays open
     // for an item inspected from it that is still compared.
-    const showItems = (provider, items, kind) => {
-      viewerProvider.value = provider
-      viewerKey.value = providerKey(provider)
+    const showItems = (items) => {
       multiItems.value = items
-      multiKind.value = kind
       if (!items.some(item => item.key === inspectedKey.value)) clearRecord()
     }
 
     // A compared item whose label was clicked, shown in its record below the multi viewer,
     // which needs the room of the normal viewer beside the compared items
     const inspectItem = (item) => {
-      setRecord(viewerProvider.value, item, item.regionId, item.protoclusterNumber)
+      setRecord(item.provider, item, item.regionId, item.protoclusterNumber)
       inspectedKey.value = item.key
       focusViewer()
     }
 
-    // One selected hit is shown in its record; several are compared side by side
-    const handleSearchSelected = (searchWindow, hits) => {
-      const { state } = searchWindow.search
-      const level = state.searchedLevel
-      if (hits.length === 0) {
-        if (viewingWindow.value === searchWindow.id) clearViewer()
-        state.selectedHits = []
-        return
-      }
-      clearSelections()
-      state.selectedHits = hits
-      viewingWindow.value = searchWindow.id
-      if (hits.length === 1) {
-        const [hit] = hits
-        showRecord(
-          apiProvider,
-          recordSelectionFromHit(level, hit),
-          regionIdFromHit(level, hit),
-          protoclusterNumberFromHit(level, hit)
-        )
-      } else {
-        showItems(apiProvider, hits.map(hit => multiViewItemFromHit(level, hit)).filter(Boolean), level)
-      }
-    }
-    const handleLoadedSelected = (record) => {
-      clearSelections()
-      selectedLoadedKey.value = record.key
-      viewingWindow.value = LOADED_WINDOW
-      showRecord(record.provider, record)
+    // The selection is what is selected in all windows together. A plain click selects one
+    // thing everywhere; added to with the checkboxes, Ctrl/Cmd-click or Shift-click, the
+    // regions and protoclusters of several windows are selected together and compared.
+    // Records cannot be compared, so they are only selected alone.
+    const selectedEntries = () => {
+      const entries = []
+      workspace.searches.value.forEach(({ id, search }) => {
+        const level = search.state.searchedLevel
+        search.state.selectedHits.forEach(hit => entries.push({ windowId: id, level, hit }))
+      })
+      const regionsByKey = new Map(loadedRecords.regions.value.map(region => [region.key, region]))
+      const recordsByKey = new Map(loadedRecords.records.value.map(record => [record.key, record]))
+      selectedLoadedKeys.value.forEach(key => {
+        if (regionsByKey.has(key)) entries.push({ windowId: LOADED_WINDOW, loadedRegion: regionsByKey.get(key) })
+        else if (recordsByKey.has(key)) entries.push({ windowId: LOADED_WINDOW, loadedRecord: recordsByKey.get(key) })
+      })
+      return entries
     }
 
-    const handleLoadedRegionSelected = (region) => {
-      clearSelections()
-      selectedLoadedKey.value = region.key
-      viewingWindow.value = LOADED_WINDOW
-      showRecord(region.record.provider, region.record, region.regionId)
+    const itemOf = (entry) => {
+      if (entry.hit) {
+        const item = multiViewItemFromHit(entry.level, entry.hit)
+        return item && { ...item, provider: apiProvider }
+      }
+      return entry.loadedRegion ? multiViewItemFromLoadedRegion(entry.loadedRegion) : null
+    }
+
+    const showEntry = (entry) => {
+      if (entry.hit) {
+        const { level, hit } = entry
+        showRecord(apiProvider, recordSelectionFromHit(level, hit), regionIdFromHit(level, hit), protoclusterNumberFromHit(level, hit))
+      } else if (entry.loadedRegion) {
+        showRecord(entry.loadedRegion.record.provider, entry.loadedRegion.record, entry.loadedRegion.regionId)
+      } else {
+        showRecord(entry.loadedRecord.provider, entry.loadedRecord)
+      }
+    }
+
+    // Show the selection: one thing in the record viewer, several compared
+    const applySelection = () => {
+      const entries = selectedEntries()
+      viewingWindows.value = [...new Set(entries.map(entry => entry.windowId))]
+      if (entries.length === 0) {
+        clearViewer()
+        return
+      }
+      // The same region selected in two windows is compared once
+      const items = [...new Map(entries.map(itemOf).filter(Boolean).map(item => [item.key, item])).values()]
+      if (entries.length === 1 || items.length < 2) showEntry(entries[0])
+      else showItems(items)
+    }
+
+    // Change one window's selection. A selection that replaces the others, or one that
+    // cannot be compared, clears the other windows' selections; added to, it only clears
+    // those that cannot be compared.
+    const changeSelection = (windowId, { exclusive, comparable }, setOwn) => {
+      const keepOthers = !exclusive && comparable
+      workspace.searches.value.forEach(({ id, search }) => {
+        if (id === windowId) return
+        if (!keepOthers || !canMultiSelect(search.state.searchedLevel)) search.state.selectedHits = []
+      })
+      if (windowId !== LOADED_WINDOW) {
+        const regionKeys = new Set(loadedRecords.regions.value.map(region => region.key))
+        const recordSelected = selectedLoadedKeys.value.some(key => !regionKeys.has(key))
+        if (!keepOthers || recordSelected) selectedLoadedKeys.value = []
+      }
+      setOwn()
+      applySelection()
+    }
+
+    const handleSearchSelected = (searchWindow, hits, { exclusive } = { exclusive: true }) => {
+      const { state } = searchWindow.search
+      const comparable = canMultiSelect(state.searchedLevel)
+      changeSelection(searchWindow.id, { exclusive, comparable }, () => { state.selectedHits = hits })
+    }
+
+    const handleLoadedSelected = (record) => {
+      changeSelection(LOADED_WINDOW, { exclusive: true, comparable: false }, () => {
+        selectedLoadedKeys.value = [record.key]
+      })
+    }
+
+    const handleLoadedRegionsSelected = (regions, { exclusive } = { exclusive: true }) => {
+      changeSelection(LOADED_WINDOW, { exclusive, comparable: true }, () => {
+        selectedLoadedKeys.value = regions.map(region => region.key)
+      })
     }
 
     const closeSearch = (id) => {
-      if (viewingWindow.value === id) viewingWindow.value = null
+      const closed = workspace.searches.value.find(search => search.id === id)
+      const hadSelection = Boolean(closed?.search.state.selectedHits.length)
       workspace.removeSearch(id)
+      if (hadSelection) applySelection()
     }
 
-    // Clear the viewer when the record it shows is no longer loaded
+    // Loaded records that are gone, or loaded anew, are no longer selected or shown
     const dropViewerIfUnloaded = () => {
-      const provider = viewerProvider.value
-      if (provider && provider !== apiProvider
-          && !loadedRecords.records.value.some(record => record.provider === provider)) {
-        clearViewer()
-      }
+      const records = loadedRecords.records.value
+      const keys = new Set([...records.map(record => record.key), ...loadedRecords.regions.value.map(region => region.key)])
+      const providers = new Set([apiProvider, ...records.map(record => record.provider)])
+      const kept = selectedLoadedKeys.value.filter(key => keys.has(key))
+      const stale = kept.length !== selectedLoadedKeys.value.length
+        || (viewerProvider.value && !providers.has(viewerProvider.value))
+        || multiItems.value.some(item => !providers.has(item.provider))
+      selectedLoadedKeys.value = kept
+      if (stale) applySelection()
     }
 
     const handleLoaded = async (source, files) => {
@@ -508,7 +567,11 @@ export default {
           console.warn('Failed to set database path:', err.response?.data?.error || err.message)
         }
       }
-      if (viewerProvider.value === apiProvider) clearViewer()
+      // The hits of the previous index are no longer selected or shown
+      workspace.searches.value.forEach(({ search }) => { search.state.selectedHits = [] })
+      if (viewerProvider.value === apiProvider || multiItems.value.some(item => item.provider === apiProvider)) {
+        applySelection()
+      }
       await workspace.openIndex()
     }
 
@@ -612,20 +675,21 @@ export default {
       viewerFocused,
       lastWindowId,
       workspaceStyle,
-      viewingWindow,
+      viewingWindows,
       focusWindow,
       focusViewer,
       viewsOf,
       closeSearch,
       loadedRecords,
       loadDialogOpen,
-      selectedLoadedKey,
+      selectedLoadedKeys,
       loadedLevel,
       hasRecord,
       hasMulti,
       hasView,
       multiItems,
       multiKind,
+      multiCountText,
       multiRecordCount,
       inspectedKey,
       inspectItem,
@@ -639,7 +703,7 @@ export default {
       initialProtoclusterNumber,
       handleSearchSelected,
       handleLoadedSelected,
-      handleLoadedRegionSelected,
+      handleLoadedRegionsSelected,
       handleLoaded,
       handleRemoveSource,
       handleIndexChanged,

@@ -168,7 +168,7 @@ describe('SearchResultsTable', () => {
     await wrapper.findAll('tbody tr')[1].trigger('click')
 
     expect(wrapper.emitted('page')).toEqual([[1], [3]])
-    expect(wrapper.emitted('select')).toEqual([[[regionHit('recB', 2)]]])
+    expect(wrapper.emitted('select')).toEqual([[[regionHit('recB', 2)], { exclusive: true }]])
   })
 
   it('disables paging at the ends and marks the selected row', () => {
@@ -195,6 +195,9 @@ describe('SearchResultsTable', () => {
     const hits = [regionHit('recA', 1), regionHit('recB', 2), regionHit('recC', 3), regionHit('recD', 4)]
     const response = { hits, has_more: false, total: 4, facets: {} }
     const lastSelection = (wrapper: ReturnType<typeof mountTable>) => wrapper.emitted('select')!.slice(-1)[0][0]
+    // Whether the last selection replaces those of other windows
+    const lastExclusive = (wrapper: ReturnType<typeof mountTable>) =>
+      (wrapper.emitted('select')!.slice(-1)[0][1] as { exclusive: boolean }).exclusive
 
     it('adds and removes hits with the checkboxes, keeping the selection order', async () => {
       const wrapper = mountTable({ response, selectedHits: [hits[2]] })
@@ -203,6 +206,7 @@ describe('SearchResultsTable', () => {
 
       await wrapper.findAll('tbody .pick input')[0].trigger('click')
       expect(lastSelection(wrapper)).toEqual([hits[2], hits[0]])
+      expect(lastExclusive(wrapper)).toBe(false)
 
       await wrapper.findAll('tbody .pick input')[2].trigger('click')
       expect(lastSelection(wrapper)).toEqual([])
@@ -221,12 +225,14 @@ describe('SearchResultsTable', () => {
 
       await rows[1].trigger('click', { ctrlKey: true })
       expect(lastSelection(wrapper)).toEqual([hits[0], hits[1]])
+      expect(lastExclusive(wrapper)).toBe(false)
       await rows[0].trigger('click', { metaKey: true })
       expect(lastSelection(wrapper)).toEqual([])
       await rows[3].trigger('keydown', { key: ' ' })
       expect(lastSelection(wrapper)).toEqual([hits[0], hits[3]])
       await rows[2].trigger('click')
       expect(lastSelection(wrapper)).toEqual([hits[2]])
+      expect(lastExclusive(wrapper)).toBe(true)
     })
 
     it('adds the hits from the last clicked one with Shift-click', async () => {
@@ -236,6 +242,7 @@ describe('SearchResultsTable', () => {
       await wrapper.setProps({ selectedHits: [hits[3]] })
       await rows[1].trigger('click', { shiftKey: true })
       expect(lastSelection(wrapper)).toEqual([hits[3], hits[1], hits[2]])
+      expect(lastExclusive(wrapper)).toBe(false)
     })
 
     it('selects and deselects the whole page, keeping hits of other pages', async () => {
@@ -262,6 +269,7 @@ describe('SearchResultsTable', () => {
       })
       await wrapper.findAll('tbody tr')[1].trigger('click', { ctrlKey: true })
       expect(lastSelection(wrapper)).toEqual([records[1]])
+      expect(lastExclusive(wrapper)).toBe(true)
     })
   })
 

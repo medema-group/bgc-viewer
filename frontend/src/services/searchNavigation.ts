@@ -1,4 +1,6 @@
 import type {
+  FeatureRangeProvider,
+  PfamColorMap,
   ProtoclusterSearchHit,
   RecordSearchHit,
   RegionSearchHit,
@@ -44,9 +46,12 @@ export function canMultiSelect(level: SearchLevel): boolean {
   return level === 'region' || level === 'protocluster'
 }
 
+/** What the features of compared items come from, and the colours of their domains. */
+export type MultiViewProvider = FeatureRangeProvider & { getPfamColorMap?: () => Promise<PfamColorMap> }
+
 /** A region or protocluster shown as one track among others, from position 0. */
 export interface MultiViewItem {
-  /** Unique among the items: the record, region and protocluster. */
+  /** Unique among the items: the source, record, region and protocluster. */
   key: string
   entryId: string
   recordId: string
@@ -60,6 +65,8 @@ export interface MultiViewItem {
   regionId: string
   /** The protocluster's number; null for a region. */
   protoclusterNumber: number | null
+  /** Where the item's record comes from; the viewer's provider when left out. */
+  provider?: MultiViewProvider
 }
 
 /** The item a region or protocluster hit is shown as; null for a record hit or a hit without an extent. */

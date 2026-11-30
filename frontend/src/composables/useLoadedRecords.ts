@@ -4,6 +4,7 @@
 import { computed, markRaw, ref } from 'vue'
 import { GenbankFileProvider, JSONFileProvider, type DataProvider } from '@/services/dataProviders'
 import type { Region } from '@/services/dataProviders/types'
+import type { MultiViewItem } from '@/services/searchNavigation'
 import { EXTERNAL_SOURCES } from '@/services/externalSources'
 
 /** The upload source; the other source keys are those of EXTERNAL_SOURCES. */
@@ -38,6 +39,9 @@ export interface LoadedRegion {
   record: LoadedRecord
   regionId: string
   regionNumber: number
+  /** The extent in the record, 0-based and end exclusive, if known. */
+  start: number | null
+  end: number | null
   length: number | null
   product: string[]
 }
@@ -83,9 +87,29 @@ function regionsOf(record: LoadedRecord): LoadedRegion[] {
     record,
     regionId: region.id,
     regionNumber: region.region_number,
+    start: region.start ?? null,
+    end: region.end ?? null,
     length: region.start == null || region.end == null ? null : region.end - region.start,
     product: region.product
   }))
+}
+
+/** The item a loaded region is compared as, with its record's provider; null without an extent. */
+export function multiViewItemFromLoadedRegion(region: LoadedRegion): MultiViewItem | null {
+  if (region.start == null || region.end == null) return null
+  const { record } = region
+  return {
+    key: region.key,
+    entryId: record.entryId,
+    recordId: record.recordId,
+    filename: record.filename,
+    label: `${record.recordId} r${region.regionNumber}`,
+    start: region.start,
+    end: region.end,
+    regionId: region.regionId,
+    protoclusterNumber: null,
+    provider: record.provider
+  }
 }
 
 export function useLoadedRecords() {

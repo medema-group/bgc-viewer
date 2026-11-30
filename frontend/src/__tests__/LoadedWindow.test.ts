@@ -24,6 +24,8 @@ const loadedRegion: LoadedRegion = {
   record: loadedRecord,
   regionId: 'region_1',
   regionNumber: 1,
+  start: 0,
+  end: 30000,
   length: 30000,
   product: ['NRPS']
 }
@@ -35,15 +37,29 @@ describe('LoadedWindow', () => {
   it('lists the loaded regions, which open in the viewer', async () => {
     const wrapper = mountWindow()
 
-    expect(wrapper.findAll('thead th').map(th => th.text()).slice(0, 3)).toEqual(['Record', 'Region', 'Length (kb)'])
-    expect(wrapper.get('tbody tr').findAll('td').map(td => td.text()).slice(0, 4)).toEqual([
+    expect(wrapper.findAll('thead th').map(th => th.text()).slice(1, 4)).toEqual(['Record', 'Region', 'Length (kb)'])
+    expect(wrapper.get('tbody tr').findAll('td:not(.pick)').map(td => td.text()).slice(0, 4)).toEqual([
       'BGC0000001',
       '1',
       '30.0',
       'NRPS'
     ])
     await wrapper.get('tbody tr').trigger('click')
-    expect(wrapper.emitted('select-region')).toEqual([[loadedRegion]])
+    expect(wrapper.emitted('select-regions')).toEqual([[[loadedRegion], { exclusive: true }]])
+  })
+
+  it('adds regions to the selection with their checkboxes, keeping other windows\' selections', async () => {
+    const second: LoadedRegion = { ...loadedRegion, key: `${loadedRecord.key}#region_2`, regionId: 'region_2', regionNumber: 2 }
+    const wrapper = mountWindow({ regions: [loadedRegion, second], selectedKeys: [loadedRegion.key] })
+
+    expect(wrapper.findAll<HTMLInputElement>('tbody .pick input').map(box => box.element.checked)).toEqual([true, false])
+    await wrapper.findAll('tbody .pick input')[1].trigger('click')
+    expect(wrapper.emitted('select-regions')).toEqual([[[loadedRegion, second], { exclusive: false }]])
+  })
+
+  it('counts the selected regions on its card', () => {
+    const wrapper = mountWindow({ compact: true, selectedKeys: [loadedRegion.key] })
+    expect(wrapper.get('.compact-count').text()).toBe('1 of 1 region selected')
   })
 
   it('lists records at the record level, with their sources to remove', async () => {

@@ -6,6 +6,17 @@
       <table v-if="level === 'region'">
         <thead>
           <tr>
+            <th scope="col" class="pick">
+              <input
+                type="checkbox"
+                :checked="shownState === 'all'"
+                :indeterminate="shownState === 'some'"
+                :disabled="regions.length === 0"
+                :title="shownState === 'all' ? 'Deselect all regions' : 'Select all regions'"
+                aria-label="Select all regions"
+                @change="toggleShown"
+              >
+            </th>
             <th scope="col">Record</th>
             <th scope="col" class="number">Region</th>
             <th scope="col" class="number">Length (kb)</th>
@@ -19,11 +30,22 @@
           <tr
             v-for="(region, index) in regions"
             :key="region.key"
-            :class="{ selected: region.key === selectedKey }"
+            :class="{ selected: isSelected(region) }"
+            :aria-selected="isSelected(region)"
             tabindex="0"
-            @click="emit('select-region', region)"
-            @keydown.enter="emit('select-region', region)"
+            @click="handleRowClick(region, index, $event)"
+            @keydown.enter="selectOnly(region, index)"
+            @keydown.space.prevent="handleSpace(region, index)"
           >
+            <td class="pick" @click.stop.self="handleCheckboxCellClick(region, index, $event)">
+              <input
+                type="checkbox"
+                :checked="isSelected(region)"
+                :aria-label="`Select ${region.record.recordId} region ${region.regionNumber}`"
+                tabindex="-1"
+                @click.stop="handleCheckboxClick(region, index, $event)"
+              >
+            </td>
             <td>{{ region.record.recordId }}</td>
             <td class="number">{{ region.regionNumber }}</td>
             <td class="number">{{ formatKilobases(region.length) }}</td>
@@ -43,7 +65,7 @@
             </td>
           </tr>
           <tr v-if="regions.length === 0 && !loading">
-            <td colspan="7" class="empty">The loaded records have no regions.</td>
+            <td colspan="8" class="empty">The loaded records have no regions.</td>
           </tr>
         </tbody>
       </table>
@@ -63,7 +85,7 @@
           <tr
             v-for="(record, index) in records"
             :key="record.key"
-            :class="{ selected: record.key === selectedKey }"
+            :class="{ selected: selectedKeys.includes(record.key) }"
             tabindex="0"
             @click="emit('select', record)"
             @keydown.enter="emit('select', record)"
@@ -95,8 +117,10 @@
 <script setup lang="ts">
 // Records loaded from files or external databases, beside the index search, as a
 // list of records or of their regions. Uploaded files are removed in the load
-// dialog, where they were added.
+// dialog, where they were added. One record is selected at a time; regions are
+// selected like search results, several to compare them (see useRowSelection).
 import { computed } from 'vue'
+import { useRowSelection, type SelectOptions } from '@/composables/useRowSelection'
 import type { SearchLevel } from '@/services/dataProviders/types'
 import { UPLOAD_SOURCE, type LoadedRecord, type LoadedRegion } from '@/composables/useLoadedRecords'
 import { formatKilobases } from '@/utils/format'
@@ -105,25 +129,48 @@ const props = withDefaults(defineProps<{
   records: LoadedRecord[]
   regions?: LoadedRegion[]
   level?: SearchLevel
-  /** Key of the selected record, or of the selected region. */
-  selectedKey?: string | null
+  /** Keys of the selected record, or of the selected regions in the order they were selected. */
+  selectedKeys?: string[]
   loading?: boolean
   error?: string | null
 }>(), {
   regions: () => [],
   level: 'record',
-  selectedKey: null,
+  selectedKeys: () => [],
   loading: false,
   error: null
 })
 
 const emit = defineEmits<{
   (event: 'select', record: LoadedRecord): void
-  (event: 'select-region', region: LoadedRegion): void
+  /** The new selection of regions, and whether it replaces other windows' selections. */
+  (event: 'select-regions', regions: LoadedRegion[], options: SelectOptions): void
   (event: 'remove-source', source: string): void
 }>()
 
 const regionRecords = computed(() => props.regions.map(region => region.record))
+
+const selectedRegions = computed(() => {
+  const byKey = new Map(props.regions.map(region => [region.key, region]))
+  return props.selectedKeys.map(key => byKey.get(key)).filter((region): region is LoadedRegion => Boolean(region))
+})
+
+const {
+  isSelected,
+  selectOnly,
+  handleRowClick,
+  handleSpace,
+  handleCheckboxClick,
+  handleCheckboxCellClick,
+  shownState,
+  toggleShown
+} = useRowSelection<LoadedRegion>({
+  rows: () => props.regions,
+  selected: () => selectedRegions.value,
+  keyOf: region => region.key,
+  multi: () => true,
+  select: (regions, options) => emit('select-regions', regions, options)
+})
 
 /** Whether the row at `index` is the first of a downloaded source, which carries its remove button. */
 function startsSource(rows: LoadedRecord[], index: number) {
@@ -209,6 +256,17 @@ tbody tr:focus-visible {
 
 tbody tr.selected {
   background: #e3f0fa;
+}
+
+.pick {
+  width: 1%;
+  padding-right: 0;
+}
+
+.pick input {
+  display: block;
+  margin: 0;
+  cursor: pointer;
 }
 
 td.remove {

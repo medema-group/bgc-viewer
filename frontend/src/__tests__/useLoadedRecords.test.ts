@@ -181,7 +181,7 @@ describe('LoadedRecordsList', () => {
     await loaded.setFiles('mibig', [antismashFile('BGC.json', ['BGC0000001', 'BGC0000002'])])
     const records = loaded.records.value
 
-    const wrapper = mount(LoadedRecordsList, { props: { records, selectedKey: records[1].key } })
+    const wrapper = mount(LoadedRecordsList, { props: { records, selectedKeys: [records[1].key] } })
 
     expect(wrapper.findAll('tbody tr')[1].classes()).toContain('selected')
     expect(wrapper.findAll('tbody tr')[0].findAll('td').map(td => td.text()).slice(0, 4)).toEqual([
@@ -206,11 +206,11 @@ describe('LoadedRecordsList', () => {
     const regions = loaded.regions.value
 
     const wrapper = mount(LoadedRecordsList, {
-      props: { records: loaded.records.value, regions, level: 'region', selectedKey: regions[1].key }
+      props: { records: loaded.records.value, regions, level: 'region', selectedKeys: [regions[1].key] }
     })
 
     expect(wrapper.findAll('tbody tr')[1].classes()).toContain('selected')
-    expect(wrapper.findAll('tbody tr')[0].findAll('td').map(td => td.text()).slice(0, 6)).toEqual([
+    expect(wrapper.findAll('tbody tr')[0].findAll('td:not(.pick)').map(td => td.text()).slice(0, 6)).toEqual([
       'BGC0000001',
       '1',
       '0.1',
@@ -221,6 +221,6 @@ describe('LoadedRecordsList', () => {
     expect(wrapper.findAll('td.remove button')).toHaveLength(1)
 
     await wrapper.findAll('tbody tr')[1].trigger('click')
-    expect(wrapper.emitted('select-region')).toEqual([[regions[1]]])
+    expect(wrapper.emitted('select-regions')).toEqual([[[regions[1]], { exclusive: true }]])
   })
 })

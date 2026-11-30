@@ -46,7 +46,7 @@
           :sortable-fields="search.sortableFields.value"
           :selected-hits="state.selectedHits"
           :loading="state.loading"
-          @select="emit('select-hits', $event)"
+          @select="(hits, options) => emit('select-hits', hits, options)"
           @page="search.goToPage"
           @sort="search.setSort"
         />
@@ -59,6 +59,7 @@
 <script setup lang="ts">
 // A search window: the query builder with the results of its search below it.
 // Compact, it shows what was searched and how much matched.
+import type { SelectOptions } from '@/composables/useRowSelection'
 import { computed } from 'vue'
 import MiniWindow from './MiniWindow.vue'
 import SearchPanel from './SearchPanel.vue'
@@ -89,7 +90,7 @@ const emit = defineEmits<{
   (event: 'close'): void
   (event: 'duplicate'): void
   (event: 'update:label', label: string): void
-  (event: 'select-hits', hits: SearchHit[]): void
+  (event: 'select-hits', hits: SearchHit[], options: SelectOptions): void
   (event: 'open-index'): void
 }>()
 

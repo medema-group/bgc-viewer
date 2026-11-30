@@ -33,12 +33,13 @@
 // extents are fetched, of the shown types, in batches, so large selections never load
 // whole records into the browser. Fetched features are kept by type while the viewer
 // lives, so changing the selection or showing the domains only fetches what is new.
+// Items may come from different sources, each fetched from its own provider.
 // Clicking a track's label asks for its item to be inspected in the record viewer.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { TrackViewer } from '@/TrackViewer'
 import type { TrackLabelMode } from '@/TrackViewer'
-import type { Feature, FeatureRangeProvider, PfamColorMap } from '@/services/dataProviders/types'
-import type { MultiViewItem } from '@/services/searchNavigation'
+import type { Feature, PfamColorMap } from '@/services/dataProviders/types'
+import type { MultiViewItem, MultiViewProvider } from '@/services/searchNavigation'
 import {
   MULTI_VIEW_EXCLUDED_QUALIFIERS,
   MULTI_VIEW_FEATURE_TYPES,
@@ -54,14 +55,18 @@ const BATCH_SIZE = 50
 const MODE_KEY = 'bgc-viewer-multi-view-mode'
 
 const props = withDefaults(defineProps<{
-  /** Fetches the features; its Pfam colour map, if it has one, colours the domains. */
-  dataProvider: FeatureRangeProvider & { getPfamColorMap?: () => Promise<PfamColorMap> }
+  /**
+   * Fetches the features of items without a provider of their own. The Pfam colour map
+   * of this provider, or else of the first item's, colours the domains.
+   */
+  dataProvider?: MultiViewProvider | null
   items: MultiViewItem[]
   /** What the items are, for the summary: 'region' or 'protocluster'. */
   itemKind?: string
   /** The key of the item shown in the record viewer, whose label is marked. */
   inspectedKey?: string | null
 }>(), {
+  dataProvider: null,
   itemKind: 'item',
   inspectedKey: null
 })
@@ -86,6 +91,17 @@ const withDomains = computed({
 })
 const types = computed(() => MULTI_VIEW_FEATURE_TYPES[mode.value])
 
+// Sources are told apart by their provider, so equal record names of two sources don't mix
+const providerIds = new WeakMap<object, number>()
+let nextProviderId = 1
+const providerOf = (item: MultiViewItem) => (item.provider ?? props.dataProvider)!
+const providerId = (provider: MultiViewProvider) => {
+  if (!providerIds.has(provider)) providerIds.set(provider, nextProviderId++)
+  return providerIds.get(provider)!
+}
+/** Identifies an item's range in its source, so items of one range share its features. */
+const cacheKey = (item: MultiViewItem) => `${providerId(providerOf(item))}|${rangeKey(item)}`
+
 const viewerContainer = ref<HTMLElement | null>(null)
 const loading = ref(false)
 /** Features by range key and type; errors by range key for ranges whose record failed to load. */
@@ -104,24 +120,24 @@ let loadRequest = 0
 const unit = computed(() => `${props.itemKind}${props.items.length === 1 ? '' : 's'}`)
 
 const failures = computed(() => props.items
-  .filter(item => errors.value.has(rangeKey(item)))
-  .map(item => ({ label: item.label, error: errors.value.get(rangeKey(item)) })))
+  .filter(item => errors.value.has(cacheKey(item)))
+  .map(item => ({ label: item.label, error: errors.value.get(cacheKey(item)) })))
 
 /** The shown types not fetched yet for an item's range. */
 const missingTypes = (item: MultiViewItem) => {
-  const fetched = features.get(rangeKey(item))
+  const fetched = features.get(cacheKey(item))
   return types.value.filter(type => !fetched?.has(type))
 }
 
 /** The fetched features of the shown types of an item; undefined until they are all there. */
 const featuresOf = (item: MultiViewItem) => {
-  const fetched = features.get(rangeKey(item))
+  const fetched = features.get(cacheKey(item))
   if (!fetched || missingTypes(item).length > 0) return undefined
   return types.value.flatMap(type => fetched.get(type) ?? [])
 }
 
 const countLoaded = () => {
-  loadedCount.value = props.items.filter(item => missingTypes(item).length === 0 || errors.value.has(rangeKey(item))).length
+  loadedCount.value = props.items.filter(item => missingTypes(item).length === 0 || errors.value.has(cacheKey(item))).length
 }
 
 // The domain spans the longest item; a viewer is made anew when that changes, and
@@ -160,10 +176,12 @@ watch(() => props.inspectedKey, key => viewer?.setSelectedTrack(key))
 
 // The colours are fetched once, the first time domains are shown
 async function loadPfamColors() {
-  if (pfamColorsLoaded || !props.dataProvider.getPfamColorMap) return
+  const provider = [props.dataProvider, ...props.items.map(item => item.provider)]
+    .find(candidate => candidate?.getPfamColorMap)
+  if (pfamColorsLoaded || !provider) return
   pfamColorsLoaded = true
   try {
-    pfamColors = await props.dataProvider.getPfamColorMap()
+    pfamColors = await provider.getPfamColorMap!()
   } catch {
     // The domains then get the default colour
   }
@@ -174,15 +192,16 @@ async function load() {
   render()
   countLoaded()
 
-  // Each range once, however many items share it, grouped by the types it lacks: after
-  // showing the domains, the ranges of earlier items only lack those
-  const missing = new Map<string, { types: string[], ranges: Map<string, MultiViewItem> }>()
+  // Each range once, however many items share it, grouped by source and by the types it
+  // lacks: after showing the domains, the ranges of earlier items only lack those
+  const missing = new Map<string, { provider: MultiViewProvider, types: string[], ranges: Map<string, MultiViewItem> }>()
   props.items.forEach(item => {
     const lacking = missingTypes(item)
     if (lacking.length === 0) return
-    const key = lacking.join(',')
-    if (!missing.has(key)) missing.set(key, { types: lacking, ranges: new Map() })
-    missing.get(key)!.ranges.set(rangeKey(item), item)
+    const provider = providerOf(item)
+    const key = `${providerId(provider)}|${lacking.join(',')}`
+    if (!missing.has(key)) missing.set(key, { provider, types: lacking, ranges: new Map() })
+    missing.get(key)!.ranges.set(cacheKey(item), item)
   })
   const needsColors = mode.value === 'domains' && !pfamColorsLoaded
   if (missing.size === 0 && !needsColors) {
@@ -197,18 +216,19 @@ async function load() {
       if (request !== loadRequest) return
       render()
     }
-    for (const { types: lacking, ranges } of missing.values()) {
+    for (const { provider, types: lacking, ranges } of missing.values()) {
       const items = [...ranges.values()]
+      const id = providerId(provider)
       for (let i = 0; i < items.length; i += BATCH_SIZE) {
         const batch = items.slice(i, i + BATCH_SIZE)
-        const results = await props.dataProvider.getFeaturesInRanges(batch, {
+        const results = await provider.getFeaturesInRanges(batch, {
           types: lacking,
           excludeQualifiers: MULTI_VIEW_EXCLUDED_QUALIFIERS
         })
         // Features are kept even when the selection changed meanwhile; they may be asked again
         const failed = new Map(errors.value)
         results.forEach(result => {
-          const key = rangeKey(result)
+          const key = `${id}|${rangeKey(result)}`
           if (result.error) {
             failed.set(key, result.error)
             return

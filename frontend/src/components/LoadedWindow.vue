@@ -8,7 +8,7 @@
     @minimize="emit('minimize')"
   >
     <template #summary>{{ sources || (loading ? 'Loading...' : 'Nothing loaded') }}</template>
-    <template #count>{{ error ? 'Loading failed' : count }}</template>
+    <template #count>{{ error ? 'Loading failed' : compactCount }}</template>
 
     <template #actions>
       <button type="button" class="text-button" @click="emit('load')">Load data...</button>
@@ -23,11 +23,11 @@
         :records="records"
         :regions="regions"
         :level="level"
-        :selected-key="selectedKey"
+        :selected-keys="selectedKeys"
         :loading="loading"
         :error="error"
         @select="emit('select', $event)"
-        @select-region="emit('select-region', $event)"
+        @select-regions="(regions, options) => emit('select-regions', regions, options)"
         @remove-source="emit('remove-source', $event)"
       />
     </div>
@@ -43,6 +43,7 @@ import LevelToggle from './LevelToggle.vue'
 import LoadedRecordsList from './LoadedRecordsList.vue'
 import MiniWindow from './MiniWindow.vue'
 import type { LoadedRecord, LoadedRegion } from '@/composables/useLoadedRecords'
+import type { SelectOptions } from '@/composables/useRowSelection'
 
 export type LoadedLevel = 'region' | 'record'
 
@@ -50,8 +51,8 @@ const props = withDefaults(defineProps<{
   records: LoadedRecord[]
   regions?: LoadedRegion[]
   level?: LoadedLevel
-  /** Key of the selected record, or of the selected region. */
-  selectedKey?: string | null
+  /** Keys of the selected record, or of the selected regions in the order they were selected. */
+  selectedKeys?: string[]
   loading?: boolean
   error?: string | null
   compact?: boolean
@@ -62,7 +63,7 @@ const props = withDefaults(defineProps<{
 }>(), {
   regions: () => [],
   level: 'region',
-  selectedKey: null,
+  selectedKeys: () => [],
   loading: false,
   error: null,
   compact: false,
@@ -76,13 +77,23 @@ const emit = defineEmits<{
   (event: 'load'): void
   (event: 'update:level', level: LoadedLevel): void
   (event: 'select', record: LoadedRecord): void
-  (event: 'select-region', region: LoadedRegion): void
+  (event: 'select-regions', regions: LoadedRegion[], options: SelectOptions): void
   (event: 'remove-source', source: string): void
 }>()
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
 const count = computed(() => `${plural(props.records.length, 'record')} · ${plural(props.regions.length, 'region')}`)
+
+// On the card, with how many are selected, as the search windows' cards say
+const compactCount = computed(() => {
+  const keys = new Set(props.selectedKeys)
+  const regions = props.regions.filter(region => keys.has(region.key)).length
+  if (regions > 0) return `${regions.toLocaleString()} of ${plural(props.regions.length, 'region')} selected`
+  const records = props.records.filter(record => keys.has(record.key)).length
+  if (records > 0) return `${count.value} · ${plural(records, 'record')} selected`
+  return count.value
+})
 
 const sources = computed(() => [...new Set(props.records.map(record => record.sourceLabel))].join(', '))
 </script>
