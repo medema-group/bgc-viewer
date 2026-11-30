@@ -56,7 +56,7 @@
               @close="closeSearch(item.id)"
               @duplicate="workspace.duplicateSearch(item.id)"
               @update:label="item.search.label = $event"
-              @select-hit="handleSearchSelected(item.search, $event)"
+              @select-hits="handleSearchSelected(item.search, $event)"
               @open-index="indexDialogOpen = true"
             />
             <LoadedWindow
@@ -87,19 +87,23 @@
 
       <section
         class="viewer-window"
-        :class="{ compact: !viewerFocused, empty: !hasRecord }"
+        :class="{ compact: !viewerFocused, empty: !hasView }"
         aria-label="Record viewer"
       >
-        <header class="viewer-header" @click="!viewerFocused && hasRecord && focusViewer()">
+        <header class="viewer-header" @click="!viewerFocused && hasView && focusViewer()">
           <h2>Viewer</h2>
-          <span v-if="hasRecord" class="viewer-subject">
+          <span v-if="hasMulti" class="viewer-subject">
+            <strong>{{ multiItems.length }} {{ multiKind }}s</strong>
+            <span class="viewer-file"> · from {{ multiRecordCount }} {{ multiRecordCount === 1 ? 'record' : 'records' }}</span>
+          </span>
+          <span v-else-if="hasRecord" class="viewer-subject">
             <strong>{{ currentRecordData.recordId }}</strong>
             <span v-if="viewedRegionLabel"> · {{ viewedRegionLabel }}</span>
             <span class="viewer-file"> · {{ currentRecordData.filename }}</span>
           </span>
           <span v-else class="viewer-subject muted">Select a search result or a loaded record to view it here</span>
           <button
-            v-if="hasRecord && !viewerFocused"
+            v-if="hasView && !viewerFocused"
             type="button"
             class="viewer-toggle"
             title="Enlarge the viewer"
@@ -119,22 +123,48 @@
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3v3H3M10 3v3h3M6 13v-3H3M10 13v-3h3" /></svg>
           </button>
         </header>
-        <div v-if="viewerProvider && currentRecordId" class="viewer-body">
-          <RegionViewerContainer
-            :key="viewerKey"
-            :data-provider="viewerProvider"
-            :record-id="currentRecordId"
-            :record-data="currentRecordData"
-            :initial-region-id="initialRegionId"
-            :initial-protocluster-number="initialProtoclusterNumber"
-            :show-record-info="viewerFocused"
-            @region-changed="handleRegionChanged"
-            @annotation-clicked="handleAnnotationClicked"
-            @error="handleViewerError"
-          />
+        <!-- The multi viewer compares several selected items; the record viewer shows one
+             record: a single selection, or the compared item whose label was clicked -->
+        <div v-if="hasView" class="viewer-body" :class="{ split: hasMulti && hasRecord }">
+          <section v-if="hasMulti" class="viewer-pane multi-pane" aria-label="Compared items">
+            <MultiRegionViewer
+              :key="viewerKey"
+              :data-provider="viewerProvider"
+              :items="multiItems"
+              :item-kind="multiKind"
+              :inspected-key="inspectedKey"
+              @inspect="inspectItem"
+              @error="handleViewerError"
+            />
+          </section>
+          <section v-if="hasRecord" class="viewer-pane record-pane" aria-label="Record">
+            <div v-if="hasMulti" class="pane-bar">
+              <span class="pane-title">
+                <strong>{{ currentRecordData.recordId }}</strong>
+                <span v-if="viewedRegionLabel"> · {{ viewedRegionLabel }}</span>
+                <span class="viewer-file"> · {{ currentRecordData.filename }}</span>
+              </span>
+              <button type="button" class="pane-close" title="Close this record" aria-label="Close this record" @click="clearRecord">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+              </button>
+            </div>
+            <RegionViewerContainer
+              :key="viewerKey"
+              :data-provider="viewerProvider"
+              :record-id="currentRecordId"
+              :record-data="currentRecordData"
+              :initial-region-id="initialRegionId"
+              :initial-protocluster-number="initialProtoclusterNumber"
+              :show-record-info="viewerFocused && !hasMulti"
+              @region-changed="handleRegionChanged"
+              @annotation-clicked="handleAnnotationClicked"
+              @error="handleViewerError"
+            />
+          </section>
         </div>
         <p v-else-if="viewerFocused" class="placeholder">
-          Pick a result in one of the windows above to view it here.
+          Pick a result in one of the windows above to view it here, or tick several regions
+          or protoclusters to compare their genes.
         </p>
       </section>
     </main>
@@ -182,11 +212,13 @@ import IndexCreation from './components/IndexCreation.vue'
 import IndexSelection from './components/IndexSelection.vue'
 import LoadDataDialog from './components/LoadDataDialog.vue'
 import LoadedWindow from './components/LoadedWindow.vue'
+import MultiRegionViewer from './components/MultiRegionViewer.vue'
 import RegionViewerContainer from './components/RegionViewerContainer.vue'
 import SearchWindow from './components/SearchWindow.vue'
 import { EXTERNAL_SOURCES } from './services/externalSources'
 import { BGCViewerAPIProvider } from '@/services/dataProviders'
 import {
+  multiViewItemFromHit,
   protoclusterNumberFromHit,
   recordSelectionFromHit,
   regionIdFromHit
@@ -210,6 +242,7 @@ export default {
     IndexSelection,
     LoadDataDialog,
     LoadedWindow,
+    MultiRegionViewer,
     RegionViewerContainer,
     SearchWindow
   },
@@ -303,6 +336,14 @@ export default {
     // The region the viewer is zoomed to, for its header
     const viewedRegionId = ref('')
     const hasRecord = computed(() => Boolean(viewerProvider.value && currentRecordId.value))
+    // Several selected regions or protoclusters are compared instead of one record being shown
+    const multiItems = ref([])
+    const multiKind = ref('region')
+    // The key of the compared item shown in the record viewer, if any
+    const inspectedKey = ref(null)
+    const hasMulti = computed(() => Boolean(viewerProvider.value && multiItems.value.length))
+    const hasView = computed(() => hasRecord.value || hasMulti.value)
+    const multiRecordCount = computed(() => new Set(multiItems.value.map(item => item.entryId)).size)
     const viewedRegionLabel = computed(() => {
       const region = viewedRegionId.value.replace(/^region_/, 'region ')
       if (region && initialProtoclusterNumber.value != null && viewedRegionId.value === initialRegionId.value) {
@@ -313,23 +354,31 @@ export default {
 
     // Only one result is selected at a time, across all windows
     const clearSelections = () => {
-      workspace.searches.value.forEach(({ search }) => { search.state.selectedHit = null })
+      workspace.searches.value.forEach(({ search }) => { search.state.selectedHits = [] })
       selectedLoadedKey.value = null
     }
 
-    const clearViewer = () => {
-      viewerProvider.value = null
-      viewerKey.value = ''
+    // The record viewer's record, cleared without touching the compared items
+    const clearRecord = () => {
       currentRecordId.value = ''
       currentRecordData.value = null
       initialRegionId.value = ''
       initialProtoclusterNumber.value = null
       viewedRegionId.value = ''
+      inspectedKey.value = null
+    }
+
+    const clearViewer = () => {
+      viewerProvider.value = null
+      viewerKey.value = ''
+      clearRecord()
+      multiItems.value = []
       viewingWindow.value = null
       clearSelections()
     }
 
-    const showRecord = (provider, recordData, regionId = '', protoclusterNumber = null) => {
+    // Shows a record in the record viewer, leaving the compared items as they are
+    const setRecord = (provider, recordData, regionId = '', protoclusterNumber = null) => {
       viewerProvider.value = provider
       viewerKey.value = providerKey(provider)
       currentRecordData.value = {
@@ -344,20 +393,53 @@ export default {
       viewedRegionId.value = regionId
     }
 
-    const handleSearchSelected = (searchWindow, hit) => {
-      const { state } = searchWindow.search
-      const level = state.searchedLevel
-      clearSelections()
-      state.selectedHit = hit
-      viewingWindow.value = searchWindow.id
-      showRecord(
-        apiProvider,
-        recordSelectionFromHit(level, hit),
-        regionIdFromHit(level, hit),
-        protoclusterNumberFromHit(level, hit)
-      )
+    // Shows one record alone: the multi viewer closes
+    const showRecord = (provider, recordData, regionId = '', protoclusterNumber = null) => {
+      multiItems.value = []
+      inspectedKey.value = null
+      setRecord(provider, recordData, regionId, protoclusterNumber)
     }
 
+    // Compares several items in the multi viewer. The record viewer only stays open
+    // for an item inspected from it that is still compared.
+    const showItems = (provider, items, kind) => {
+      viewerProvider.value = provider
+      viewerKey.value = providerKey(provider)
+      multiItems.value = items
+      multiKind.value = kind
+      if (!items.some(item => item.key === inspectedKey.value)) clearRecord()
+    }
+
+    // A compared item whose label was clicked, shown in its record below the multi viewer
+    const inspectItem = (item) => {
+      setRecord(viewerProvider.value, item, item.regionId, item.protoclusterNumber)
+      inspectedKey.value = item.key
+    }
+
+    // One selected hit is shown in its record; several are compared side by side
+    const handleSearchSelected = (searchWindow, hits) => {
+      const { state } = searchWindow.search
+      const level = state.searchedLevel
+      if (hits.length === 0) {
+        if (viewingWindow.value === searchWindow.id) clearViewer()
+        state.selectedHits = []
+        return
+      }
+      clearSelections()
+      state.selectedHits = hits
+      viewingWindow.value = searchWindow.id
+      if (hits.length === 1) {
+        const [hit] = hits
+        showRecord(
+          apiProvider,
+          recordSelectionFromHit(level, hit),
+          regionIdFromHit(level, hit),
+          protoclusterNumberFromHit(level, hit)
+        )
+      } else {
+        showItems(apiProvider, hits.map(hit => multiViewItemFromHit(level, hit)).filter(Boolean), level)
+      }
+    }
     const handleLoadedSelected = (record) => {
       clearSelections()
       selectedLoadedKey.value = record.key
@@ -538,6 +620,14 @@ export default {
       selectedLoadedKey,
       loadedLevel,
       hasRecord,
+      hasMulti,
+      hasView,
+      multiItems,
+      multiKind,
+      multiRecordCount,
+      inspectedKey,
+      inspectItem,
+      clearRecord,
       viewedRegionLabel,
       viewerProvider,
       viewerKey,
@@ -880,11 +970,92 @@ html,
   outline-offset: 1px;
 }
 
+/* The panes share the body: alone, a pane takes all of it; together, the multi
+   viewer takes the height of its tracks up to about half, the record the rest */
 .viewer-body {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 12px 15px;
+}
+
+.viewer-pane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 15px;
+}
+
+/* The scrollbar always shows, so the multi viewer's width does not change with the
+   number of tracks, which would redraw it */
+.multi-pane {
+  overflow-y: scroll;
+}
+
+.viewer-body.split .multi-pane {
+  flex: 0 1 auto;
+  max-height: 50%;
+}
+
+/* The record viewer takes what the bar above it leaves */
+.record-pane > .region-viewer-container {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+
+.pane-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.pane-title {
+  min-width: 0;
+  overflow: hidden;
+  color: #30434f;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pane-close {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #52616d;
+  cursor: pointer;
+}
+
+.pane-close svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.8;
+}
+
+.pane-close:hover {
+  border-color: #dce3e8;
+  background: #edf2f5;
+}
+
+.pane-close:focus-visible {
+  outline: 2px solid #1976d2;
+  outline-offset: 1px;
 }
 
 .placeholder {
@@ -909,23 +1080,23 @@ html,
 }
 
 .main-content::-webkit-scrollbar,
-.viewer-body::-webkit-scrollbar {
+.viewer-pane::-webkit-scrollbar {
   width: 10px;
 }
 
 .main-content::-webkit-scrollbar-track,
-.viewer-body::-webkit-scrollbar-track {
+.viewer-pane::-webkit-scrollbar-track {
   background: #f1f1f1;
 }
 
 .main-content::-webkit-scrollbar-thumb,
-.viewer-body::-webkit-scrollbar-thumb {
+.viewer-pane::-webkit-scrollbar-thumb {
   background: #888;
   border-radius: 5px;
 }
 
 .main-content::-webkit-scrollbar-thumb:hover,
-.viewer-body::-webkit-scrollbar-thumb:hover {
+.viewer-pane::-webkit-scrollbar-thumb:hover {
   background: #555;
 }
 </style>

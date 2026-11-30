@@ -35,9 +35,9 @@
           :per-page="PAGE_SIZE"
           :sort="state.sort"
           :sortable-fields="search.sortableFields.value"
-          :selected-hit="state.selectedHit"
+          :selected-hits="state.selectedHits"
           :loading="state.loading"
-          @select="emit('select-hit', $event)"
+          @select="emit('select-hits', $event)"
           @page="search.goToPage"
           @sort="search.setSort"
         />
@@ -80,7 +80,7 @@ const emit = defineEmits<{
   (event: 'close'): void
   (event: 'duplicate'): void
   (event: 'update:label', label: string): void
-  (event: 'select-hit', hit: SearchHit): void
+  (event: 'select-hits', hits: SearchHit[]): void
   (event: 'open-index'): void
 }>()
 

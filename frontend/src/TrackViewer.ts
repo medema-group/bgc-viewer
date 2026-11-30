@@ -81,6 +81,8 @@ export interface TrackViewerConfig {
   onBackgroundClick?: () => void;
   onDomainChange?: (domain: [number, number]) => void;
   onHideEmptyTracksChange?: (hideEmptyTracks: boolean) => void; // Called when the context menu toggles it
+  // Called when a track label is clicked, or activated with Enter or Space; without it, labels are plain text
+  onTrackLabelClick?: (track: TrackData) => void;
   // Extra items shown at the top of the options menu, read each time the menu opens
   menuItems?: () => MenuItem[];
 }
@@ -115,6 +117,10 @@ export class TrackViewer {
   // The ids of the shown tracks when the layout was last applied, to skip unchanged layouts
   private trackLayoutKey: string | null = null;
   private labelGroups!: Selection<SVGGElement, TrackData, SVGGElement, unknown>;
+  // Whether track labels can be clicked, which they can when a handler is given
+  private trackLabelsClickable: boolean;
+  // The track whose label is marked as selected, if any
+  private selectedTrackId: string | null = null;
   private isDragging: boolean = false;
   private lastAnnotationClick: { id: string; time: number } | null = null;
   private lastAnnotationDoubleClickTime: number = -Infinity;
@@ -161,6 +167,7 @@ export class TrackViewer {
       onBackgroundClick: config.onBackgroundClick || (() => {}),
       onDomainChange: config.onDomainChange || (() => {}),
       onHideEmptyTracksChange: config.onHideEmptyTracksChange || (() => {}),
+      onTrackLabelClick: config.onTrackLabelClick || (() => {}),
       menuItems: config.menuItems || (() => [])
     };
 
@@ -170,6 +177,7 @@ export class TrackViewer {
     // Initialize showTrackLabels from config
     this.showTrackLabels = this.config.showTrackLabels;
     this.hideEmptyTracks = this.config.hideEmptyTracks;
+    this.trackLabelsClickable = config.onTrackLabelClick !== undefined;
 
     // If track labels are hidden from the start, use minimal margin
     if (!this.showTrackLabels) {
@@ -738,7 +746,25 @@ export class TrackViewer {
       .data(this.data.tracks, (d: TrackData) => d.id)
       .join('g')
       .attr('id', (d: TrackData) => `${d.id}-label`)
-      .attr('class', 'track-label-group');
+      .attr('class', 'track-label-group')
+      .classed('selected', (d: TrackData) => d.id === this.selectedTrackId);
+
+    if (this.trackLabelsClickable) {
+      this.labelGroups
+        .classed('clickable', true)
+        .attr('tabindex', 0)
+        .attr('role', 'button')
+        .attr('aria-label', (d: TrackData) => d.label)
+        .on('click', (event: MouseEvent, d: TrackData) => {
+          event.stopPropagation();
+          this.config.onTrackLabelClick(d);
+        })
+        .on('keydown', (event: KeyboardEvent, d: TrackData) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          this.config.onTrackLabelClick(d);
+        });
+    }
 
     this.labelGroups
       .selectAll('.track-label')
@@ -1553,6 +1579,12 @@ export class TrackViewer {
   }
 
   // Hide the tracks without annotations in the visible domain, or show all tracks again
+  // Mark the label of one track as selected, or of none
+  public setSelectedTrack(trackId: string | null): void {
+    this.selectedTrackId = trackId;
+    this.labelGroups?.classed('selected', (d: TrackData) => d.id === trackId);
+  }
+
   public setHideEmptyTracks(hide: boolean): void {
     if (hide === this.hideEmptyTracks) {
       return;

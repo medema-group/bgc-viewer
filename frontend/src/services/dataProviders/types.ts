@@ -106,6 +106,32 @@ export interface FeaturesResponse {
   features: Feature[]
 }
 
+/** A location range of one record: 0-based, end exclusive, as feature locations are. */
+export interface FeatureRange {
+  /** The record, as "filename:recordId" */
+  entryId: string
+  start: number
+  end: number
+}
+
+export interface FeatureRangeOptions {
+  /** Feature types to fetch, e.g. ['CDS', 'PFAM_domain']; all types without. */
+  types?: string[]
+  /** Qualifiers to leave out of the features, e.g. ['translation'] for smaller responses. */
+  excludeQualifiers?: string[]
+}
+
+/** The features overlapping a range, or why its record could not be loaded. */
+export interface FeatureRangeResult extends FeatureRange {
+  features: Feature[]
+  error?: string
+}
+
+/** Fetches the features of parts of many records at once, without loading the records into a session. */
+export interface FeatureRangeProvider {
+  getFeaturesInRanges(ranges: FeatureRange[], options?: FeatureRangeOptions): Promise<FeatureRangeResult[]>
+}
+
 export interface RegionsResponse {
   regions: Region[]
 }

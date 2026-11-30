@@ -38,3 +38,48 @@ export function recordSelectionFromHit(level: SearchLevel, hit: SearchHit): Sear
     filename: identity.output_file
   }
 }
+
+/** Whether hits of a level can be selected together and compared in the viewer. */
+export function canMultiSelect(level: SearchLevel): boolean {
+  return level === 'region' || level === 'protocluster'
+}
+
+/** A region or protocluster shown as one track among others, from position 0. */
+export interface MultiViewItem {
+  /** Unique among the items: the record, region and protocluster. */
+  key: string
+  entryId: string
+  recordId: string
+  filename: string
+  /** Short track label, like "NC_003888.3 r12" or "NC_003888.3 r12 pc3". */
+  label: string
+  /** The extent in the record, 0-based and end exclusive. */
+  start: number
+  end: number
+  /** The region, or a protocluster's parent region, to show the item in its record. */
+  regionId: string
+  /** The protocluster's number; null for a region. */
+  protoclusterNumber: number | null
+}
+
+/** The item a region or protocluster hit is shown as; null for a record hit or a hit without an extent. */
+export function multiViewItemFromHit(level: SearchLevel, hit: SearchHit): MultiViewItem | null {
+  if (!canMultiSelect(level)) return null
+  const fields = (hit as RegionSearchHit).fields
+  if (fields.start == null || fields.end == null) return null
+
+  const protocluster = protoclusterNumberFromHit(level, hit)
+  const { entryId, recordId, filename } = recordSelectionFromHit(level, hit)
+  const part = protocluster == null ? `r${fields.region}` : `r${fields.region} pc${protocluster}`
+  return {
+    key: `${entryId}:${part}`,
+    entryId,
+    recordId,
+    filename,
+    label: `${recordId} ${part}`,
+    start: fields.start,
+    end: fields.end,
+    regionId: regionIdFromHit(level, hit),
+    protoclusterNumber: protocluster
+  }
+}

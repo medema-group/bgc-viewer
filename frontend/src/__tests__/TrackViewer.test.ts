@@ -465,4 +465,49 @@ describe('TrackViewer', () => {
     expect(retrievedData.tracks[1].height).toBe(50);
     expect(retrievedData.tracks[2].height).toBe(20);
   });
+
+  describe('track labels', () => {
+    const data: TrackViewerData = {
+      tracks: [{ id: 'one', label: 'Track one' }, { id: 'two', label: 'Track two' }],
+      annotations: []
+    };
+    const labelGroup = (id: string) => container.querySelector<SVGGElement>(`[id="${id}-label"]`)!;
+
+    test('are plain text without a click handler', () => {
+      const viewer = new TrackViewer({ container, width: 800 });
+      viewer.setData(data);
+      expect(labelGroup('one').classList.contains('clickable')).toBe(false);
+      expect(labelGroup('one').getAttribute('tabindex')).toBeNull();
+      viewer.destroy();
+    });
+
+    test('report their track when clicked or activated with the keyboard', () => {
+      const onTrackLabelClick = vi.fn();
+      const viewer = new TrackViewer({ container, width: 800, onTrackLabelClick });
+      viewer.setData(data);
+
+      expect(labelGroup('two').classList.contains('clickable')).toBe(true);
+      expect(labelGroup('two').getAttribute('role')).toBe('button');
+      labelGroup('two').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      labelGroup('one').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      labelGroup('one').dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+      expect(onTrackLabelClick.mock.calls.map(([track]) => track.id)).toEqual(['two', 'one']);
+      viewer.destroy();
+    });
+
+    test('mark the selected track, also across new data', () => {
+      const viewer = new TrackViewer({ container, width: 800, onTrackLabelClick: () => {} });
+      viewer.setData(data);
+      viewer.setSelectedTrack('two');
+      expect(labelGroup('two').classList.contains('selected')).toBe(true);
+      expect(labelGroup('one').classList.contains('selected')).toBe(false);
+
+      viewer.setData({ ...data, tracks: [...data.tracks, { id: 'three', label: 'Track three' }] });
+      expect(labelGroup('two').classList.contains('selected')).toBe(true);
+
+      viewer.setSelectedTrack(null);
+      expect(container.querySelectorAll('.track-label-group.selected')).toHaveLength(0);
+      viewer.destroy();
+    });
+  });
 });

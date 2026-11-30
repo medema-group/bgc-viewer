@@ -91,7 +91,8 @@ export function useAdvancedSearch(
     /** The level and criteria of the shown response, used for paging and sorting. */
     searchedLevel: 'region' as SearchLevel,
     searchedCriteria: null as SearchCriteria | null,
-    selectedHit: null as SearchHit | null,
+    /** The selected hits, in the order they were selected; several only at the region and protocluster levels. */
+    selectedHits: [] as SearchHit[],
     loading: false,
     error: null as SearchError | null,
     schema: null as SearchSchema | null,
@@ -177,7 +178,7 @@ export function useAdvancedSearch(
         facets: refineFields.value
       })
       if (request === searchRequest) {
-        if (page === 1) state.selectedHit = null
+        if (page === 1) state.selectedHits = []
         state.response = response
         state.searchedCriteria = criteria
         state.searchedRows = rows
@@ -273,7 +274,7 @@ export function useAdvancedSearch(
     state.response = null
     state.searchedCriteria = null
     state.searchedRows = null
-    state.selectedHit = null
+    state.selectedHits = []
     state.loading = false
     state.error = null
     state.page = 1

@@ -78,7 +78,7 @@ describe('SearchWindow', () => {
     expect(wrapper.findAll('tbody tr')).toHaveLength(1)
 
     await wrapper.get('tbody tr').trigger('click')
-    expect(wrapper.emitted('select-hit')).toEqual([[regionHit]])
+    expect(wrapper.emitted('select-hits')).toEqual([[[regionHit]]])
   })
 
   it('offers protoclusters, regions, and records, and searches again at another level', async () => {

@@ -1,0 +1,232 @@
+<template>
+  <div class="multi-region-viewer">
+    <p class="multi-summary">
+      Genes of {{ items.length }} {{ unit }}, each from its start; click a label to show it in its record
+      <span v-if="loading" class="multi-status" role="status">
+        · Loading {{ loadedCount.toLocaleString() }} of {{ items.length.toLocaleString() }}...
+      </span>
+    </p>
+
+    <div ref="viewerContainer" class="viewer-container"></div>
+
+    <div v-if="failures.length" class="error" role="alert">
+      <p>Could not load the genes of {{ failures.length }} {{ failures.length === 1 ? 'item' : 'items' }}:</p>
+      <ul>
+        <li v-for="failure in failures" :key="failure.label">{{ failure.label }}: {{ failure.error }}</li>
+      </ul>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+// Several regions or protoclusters, possibly of different records, compared in one
+// track viewer: one CDS track each, shifted to start at 0. Only the features in the
+// items' extents are fetched, of the shown types, in batches, so large selections
+// never load whole records into the browser. Fetched features are kept while the
+// viewer lives, so changing the selection only fetches what is new. Clicking a
+// track's label asks for its item to be inspected in the record viewer.
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { TrackViewer } from '@/TrackViewer'
+import type { Feature, FeatureRangeProvider } from '@/services/dataProviders/types'
+import type { MultiViewItem } from '@/services/searchNavigation'
+import {
+  MULTI_VIEW_EXCLUDED_QUALIFIERS,
+  MULTI_VIEW_FEATURE_TYPES,
+  buildMultiViewData,
+  itemLength,
+  rangeKey
+} from '@/services/multiView'
+
+/** Most ranges fetched in one request; the tracks fill in after each. */
+const BATCH_SIZE = 50
+
+const props = withDefaults(defineProps<{
+  dataProvider: FeatureRangeProvider
+  items: MultiViewItem[]
+  /** What the items are, for the summary: 'region' or 'protocluster'. */
+  itemKind?: string
+  /** The key of the item shown in the record viewer, whose label is marked. */
+  inspectedKey?: string | null
+}>(), {
+  itemKind: 'item',
+  inspectedKey: null
+})
+
+const emit = defineEmits<{
+  (event: 'error', message: string): void
+  (event: 'inspect', item: MultiViewItem): void
+}>()
+
+const viewerContainer = ref<HTMLElement | null>(null)
+const loading = ref(false)
+/** Features by range key; errors by range key for ranges whose record failed to load. */
+const features = new Map<string, Feature[]>()
+const errors = ref(new Map<string, string>())
+const loadedCount = ref(0)
+let viewer: TrackViewer | null = null
+let viewerLength = 0
+let loadRequest = 0
+
+const unit = computed(() => `${props.itemKind}${props.items.length === 1 ? '' : 's'}`)
+
+const failures = computed(() => props.items
+  .filter(item => errors.value.has(rangeKey(item)))
+  .map(item => ({ label: item.label, error: errors.value.get(rangeKey(item)) })))
+
+const countLoaded = () => {
+  loadedCount.value = props.items.filter(item => features.has(rangeKey(item)) || errors.value.has(rangeKey(item))).length
+}
+
+// The domain spans the longest item; a viewer is made anew when that changes, and
+// otherwise keeps its zoom as tracks come and go
+function render() {
+  if (!viewerContainer.value) return
+  const length = Math.max(1, ...props.items.map(itemLength))
+  if (!viewer || length !== viewerLength) {
+    viewer?.destroy()
+    const padding = length * 0.02
+    viewer = new TrackViewer({
+      container: viewerContainer.value,
+      height: 400,
+      domain: [-padding, length + padding],
+      trackHeight: 34,
+      // Zooming out stops at the longest item; zooming in goes down to about 100 bp
+      zoomExtent: [1, Math.max(1000, length / 100)],
+      showTrackLabels: true,
+      hideEmptyTracks: false,
+      onTrackLabelClick: track => {
+        const item = props.items.find(candidate => candidate.key === track.id)
+        if (item) emit('inspect', item)
+      }
+    })
+    viewer.setSelectedTrack(props.inspectedKey)
+    viewerLength = length
+  }
+  viewer.setData(buildMultiViewData(props.items, item => features.get(rangeKey(item))))
+}
+
+watch(() => props.inspectedKey, key => viewer?.setSelectedTrack(key))
+
+async function load() {
+  const request = ++loadRequest
+  render()
+  countLoaded()
+
+  // Each range once, however many items share it
+  const missing = [...new Map(props.items
+    .filter(item => !features.has(rangeKey(item)))
+    .map(item => [rangeKey(item), item])).values()]
+  if (missing.length === 0) {
+    loading.value = false
+    return
+  }
+
+  loading.value = true
+  try {
+    for (let i = 0; i < missing.length; i += BATCH_SIZE) {
+      const batch = missing.slice(i, i + BATCH_SIZE)
+      const results = await props.dataProvider.getFeaturesInRanges(batch, {
+        types: MULTI_VIEW_FEATURE_TYPES,
+        excludeQualifiers: MULTI_VIEW_EXCLUDED_QUALIFIERS
+      })
+      // Features are kept even when the selection changed meanwhile; they may be asked again
+      const failed = new Map(errors.value)
+      results.forEach(result => {
+        if (result.error) failed.set(rangeKey(result), result.error)
+        else {
+          features.set(rangeKey(result), result.features)
+          failed.delete(rangeKey(result))
+        }
+      })
+      errors.value = failed
+      if (request !== loadRequest) return
+      render()
+      countLoaded()
+    }
+  } catch (error: any) {
+    if (request !== loadRequest) return
+    const message = error?.response?.data?.error || error?.message || 'Failed to load features'
+    emit('error', `Failed to load features: ${message}`)
+  } finally {
+    if (request === loadRequest) loading.value = false
+  }
+}
+
+watch(() => props.items.map(item => `${item.key}@${rangeKey(item)}`).join('\n'), () => { void load() })
+
+onMounted(() => { void load() })
+
+onUnmounted(() => {
+  loadRequest += 1
+  viewer?.destroy()
+  viewer = null
+})
+</script>
+
+<!-- The gene colours, by gene kind, as in the region viewer -->
+<style src="./gene-type-styling.css"></style>
+
+<style scoped>
+/* The pane around the viewer scrolls it */
+.multi-region-viewer {
+  display: flex;
+  flex-direction: column;
+}
+
+.multi-summary {
+  margin: 0 0 6px;
+  color: #52616d;
+  font-size: 12px;
+}
+
+.multi-status {
+  font-style: italic;
+}
+
+.viewer-container {
+  width: 100%;
+  flex-shrink: 0;
+  padding-bottom: 8px;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  margin-bottom: 8px;
+  background: white;
+}
+
+.error {
+  padding: 8px;
+  border-radius: 4px;
+  background: #ffebee;
+  color: #d32f2f;
+  font-size: 13px;
+}
+
+/* Labels open their item in the record viewer; the inspected one is marked */
+.viewer-container :deep(.track-label-group.clickable) {
+  cursor: pointer;
+}
+
+.viewer-container :deep(.track-label-group.clickable:hover .track-label),
+.viewer-container :deep(.track-label-group.clickable:focus-visible .track-label) {
+  fill: #1976d2;
+  text-decoration: underline;
+}
+
+.viewer-container :deep(.track-label-group:focus) {
+  outline: none;
+}
+
+.viewer-container :deep(.track-label-group.selected .track-label) {
+  fill: #145f92;
+  font-weight: 700;
+}
+
+.error p,
+.error ul {
+  margin: 0;
+}
+
+.error ul {
+  padding-left: 18px;
+}
+</style>

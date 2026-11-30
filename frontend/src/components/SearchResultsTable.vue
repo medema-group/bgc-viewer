@@ -4,6 +4,17 @@
       <table>
         <thead>
           <tr>
+            <th v-if="multiSelect" scope="col" class="pick">
+              <input
+                type="checkbox"
+                :checked="pageState === 'all'"
+                :indeterminate="pageState === 'some'"
+                :disabled="response.hits.length === 0"
+                :title="pageState === 'all' ? 'Deselect the results on this page' : 'Select the results on this page'"
+                aria-label="Select the results on this page"
+                @change="togglePage"
+              >
+            </th>
             <th
               v-for="column in columns"
               :key="column.key"
@@ -27,13 +38,28 @@
         </thead>
         <tbody>
           <tr
-            v-for="hit in response.hits"
+            v-for="(hit, index) in response.hits"
             :key="hitKey(hit)"
             :class="{ selected: isSelected(hit) }"
+            :aria-selected="isSelected(hit)"
             tabindex="0"
-            @click="emit('select', hit)"
-            @keydown.enter="emit('select', hit)"
+            @click="handleRowClick(hit, index, $event)"
+            @keydown.enter="selectOnly(hit, index)"
+            @keydown.space.prevent="multiSelect ? toggle(hit, index) : selectOnly(hit, index)"
           >
+            <td
+              v-if="multiSelect"
+              class="pick"
+              @click.stop.self="$event.shiftKey ? addRange(index) : toggle(hit, index)"
+            >
+              <input
+                type="checkbox"
+                :checked="isSelected(hit)"
+                :aria-label="`Select ${columns[0].value(hit)} ${columns[1].value(hit)}`"
+                tabindex="-1"
+                @click="handleCheckboxClick(hit, index, $event)"
+              >
+            </td>
             <td
               v-for="column in columns"
               :key="column.key"
@@ -44,7 +70,7 @@
             </td>
           </tr>
           <tr v-if="response.hits.length === 0">
-            <td :colspan="columns.length" class="empty">No {{ level }}s match this search.</td>
+            <td :colspan="columns.length + (multiSelect ? 1 : 0)" class="empty">No {{ level }}s match this search.</td>
           </tr>
         </tbody>
       </table>
@@ -73,7 +99,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type {
   ProtoclusterSearchHit,
   RecordSearchHit,
@@ -82,7 +108,7 @@ import type {
   SearchResponse,
   SearchSort
 } from '@/services/dataProviders/types'
-import type { SearchHit } from '@/services/searchNavigation'
+import { canMultiSelect, type SearchHit } from '@/services/searchNavigation'
 import { formatKilobases } from '@/utils/format'
 
 interface Column {
@@ -101,14 +127,16 @@ const props = withDefaults(defineProps<{
   sort: SearchSort | null
   /** Fields hits can be sorted by, from the search schema. */
   sortableFields: string[]
-  selectedHit: SearchHit | null
+  /** The selected hits, in the order they were selected; may include hits of other pages. */
+  selectedHits: SearchHit[]
   loading?: boolean
 }>(), {
   loading: false
 })
 
 const emit = defineEmits<{
-  (event: 'select', hit: SearchHit): void
+  /** The new selection, in the order the hits were selected. */
+  (event: 'select', hits: SearchHit[]): void
   (event: 'page', page: number): void
   (event: 'sort', sort: SearchSort | null): void
 }>()
@@ -206,8 +234,75 @@ function hitKey(hit: SearchHit) {
   return props.level === 'protocluster' ? `${key}:${protocluster(hit).protocluster_number}` : key
 }
 
+// Selection: a click selects one hit; at the levels whose hits can be compared,
+// the checkboxes, Ctrl/Cmd-click and Space add or remove one, and Shift-click adds
+// the hits from the last one clicked on this page.
+const multiSelect = computed(() => canMultiSelect(props.level))
+
+const selectedKeys = computed(() => new Set(props.selectedHits.map(hitKey)))
+
 function isSelected(hit: SearchHit) {
-  return props.selectedHit !== null && hitKey(hit) === hitKey(props.selectedHit)
+  return selectedKeys.value.has(hitKey(hit))
+}
+
+/** Index on this page of the hit last clicked, where a Shift-click range starts. */
+const anchor = ref<number | null>(null)
+watch(() => props.response, () => { anchor.value = null })
+
+function selectOnly(hit: SearchHit, index: number) {
+  anchor.value = index
+  emit('select', [hit])
+}
+
+function toggle(hit: SearchHit, index: number) {
+  anchor.value = index
+  const key = hitKey(hit)
+  emit('select', isSelected(hit)
+    ? props.selectedHits.filter(selected => hitKey(selected) !== key)
+    : [...props.selectedHits, hit])
+}
+
+function addRange(index: number) {
+  const from = anchor.value ?? index
+  const [first, last] = from <= index ? [from, index] : [index, from]
+  const range = props.response.hits.slice(first, last + 1).filter(hit => !isSelected(hit))
+  emit('select', [...props.selectedHits, ...range])
+}
+
+function handleRowClick(hit: SearchHit, index: number, event: MouseEvent) {
+  if (multiSelect.value && event.shiftKey) addRange(index)
+  else if (multiSelect.value && (event.ctrlKey || event.metaKey)) toggle(hit, index)
+  else selectOnly(hit, index)
+}
+
+// The selection is the parent's to change, so a box shows it rather than its own
+// click once the parent has updated it (a Shift-click may select more than it).
+// Cancelling the click instead would make the browser undo the update.
+function showSelection(box: HTMLInputElement, checked: () => boolean) {
+  void nextTick(() => { box.checked = checked() })
+}
+
+function handleCheckboxClick(hit: SearchHit, index: number, event: MouseEvent) {
+  if (event.shiftKey) addRange(index)
+  else toggle(hit, index)
+  showSelection(event.target as HTMLInputElement, () => isSelected(hit))
+}
+
+/** Whether none, some or all hits of this page are selected. */
+const pageState = computed(() => {
+  const selected = props.response.hits.filter(isSelected).length
+  if (selected === 0) return 'none'
+  return selected === props.response.hits.length ? 'all' : 'some'
+})
+
+function togglePage(event: Event) {
+  showSelection(event.target as HTMLInputElement, () => pageState.value === 'all')
+  if (pageState.value === 'all') {
+    const page = new Set(props.response.hits.map(hitKey))
+    emit('select', props.selectedHits.filter(hit => !page.has(hitKey(hit))))
+  } else {
+    emit('select', [...props.selectedHits, ...props.response.hits.filter(hit => !isSelected(hit))])
+  }
 }
 </script>
 
@@ -280,6 +375,17 @@ td {
   width: 1%;
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+.pick {
+  width: 1%;
+  padding-right: 0;
+}
+
+.pick input {
+  display: block;
+  margin: 0;
+  cursor: pointer;
 }
 
 td.file {
