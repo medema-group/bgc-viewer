@@ -15,7 +15,7 @@
       <span class="compact-count"><slot name="count" /></span>
     </button>
     <button
-      v-if="closable && !active"
+      v-if="closable"
       type="button"
       class="icon-button delete"
       :title="`Delete ${label}`"
@@ -60,13 +60,13 @@
 // the `summary` and `count` slots. Clicking the card enlarges the window. The
 // card of the window that is open at normal size stays in place, marked active;
 // clicking it makes the window compact again. A closable window is deleted from
-// its card while compact, so it is not lost by accident while being worked on.
+// its card, whose delete button shows while the card is hovered or has focus.
 const props = withDefaults(defineProps<{
   label: string
   compact?: boolean
   /** Whether the user can rename the window in its header. */
   editableLabel?: boolean
-  /** Whether the compact card offers to delete the window. */
+  /** Whether the compact card offers to delete the window, also while it is open. */
   closable?: boolean
   /** Whether the viewer shows something picked in this window. */
   viewing?: boolean
@@ -154,6 +154,20 @@ function renameTo(input: HTMLInputElement) {
   flex-shrink: 0;
   margin: 4px 4px 0 -4px;
   color: #8a97a0;
+}
+
+/* The delete button keeps its room, so the card doesn't change as the pointer moves over it.
+   It shows on hover, or while the card has keyboard focus; always without a pointer that hovers. */
+@media (hover: hover) {
+  .compact .delete {
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+
+  .compact:hover .delete,
+  .compact:focus-within .delete {
+    opacity: 1;
+  }
 }
 
 .compact-head {
@@ -256,7 +270,9 @@ function renameTo(input: HTMLInputElement) {
   margin-left: auto;
 }
 
-.icon-button {
+/* Also the icon buttons a window puts in the header through the actions slot */
+.icon-button,
+:slotted(.icon-button) {
   display: inline-flex;
   width: 28px;
   height: 28px;
@@ -269,7 +285,8 @@ function renameTo(input: HTMLInputElement) {
   cursor: pointer;
 }
 
-.icon-button svg {
+.icon-button svg,
+:slotted(.icon-button svg) {
   width: 14px;
   height: 14px;
   fill: none;
@@ -278,7 +295,8 @@ function renameTo(input: HTMLInputElement) {
   stroke-width: 1.8;
 }
 
-.icon-button:hover {
+.icon-button:hover,
+:slotted(.icon-button:hover) {
   border-color: #dce3e8;
   background: #edf2f5;
 }
@@ -289,7 +307,8 @@ function renameTo(input: HTMLInputElement) {
   color: #a1261d;
 }
 
-.icon-button:focus-visible {
+.icon-button:focus-visible,
+:slotted(.icon-button:focus-visible) {
   outline: 2px solid #1976d2;
   outline-offset: 1px;
 }

@@ -15,8 +15,17 @@
     <template #count>{{ compactCount }}</template>
 
     <template #actions>
-      <button type="button" class="text-button" title="Open a copy of this search in a new window" @click="emit('duplicate')">
-        Duplicate
+      <button
+        type="button"
+        class="icon-button"
+        title="Duplicate: open a copy of this search in a new window"
+        aria-label="Duplicate"
+        @click="emit('duplicate')"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="5.5" y="5.5" width="8" height="8" rx="1.2" />
+          <path d="M10.5 3.5v-.8a.7.7 0 0 0-.7-.7H3.2a.7.7 0 0 0-.7.7v6.6a.7.7 0 0 0 .7.7h.8" />
+        </svg>
       </button>
     </template>
 
@@ -105,32 +114,18 @@ const compactCount = computed(() => {
   const { total } = state.response
   // The total counts protoclusters at that level and regions otherwise, records included
   const unit = state.searchedLevel === 'protocluster' ? 'protocluster' : 'region'
-  return `${total.toLocaleString()} matching ${unit}${total === 1 ? '' : 's'}`
+  const units = `${unit}${total === 1 ? '' : 's'}`
+  const selected = state.selectedHits.length
+  if (selected === 0) return `${total.toLocaleString()} matching ${units}`
+  // Selected records are not counted among the regions
+  if (state.searchedLevel === 'record') {
+    return `${total.toLocaleString()} matching ${units} · ${selected} record${selected === 1 ? '' : 's'} selected`
+  }
+  return `${selected.toLocaleString()} of ${total.toLocaleString()} ${units} selected`
 })
 </script>
 
 <style scoped>
-.text-button {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid #aebbc4;
-  border-radius: 4px;
-  background: #fff;
-  color: #30434f;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-}
-
-.text-button:hover {
-  background: #edf2f5;
-}
-
-.text-button:focus-visible {
-  outline: 2px solid #1976d2;
-  outline-offset: 1px;
-}
-
 /* The query form's bottom padding is the gap above the results */
 .results {
   padding: 0 14px 14px;

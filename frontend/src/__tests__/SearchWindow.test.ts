@@ -101,7 +101,7 @@ describe('SearchWindow', () => {
     await label.setValue('NRPS in Streptomyces')
     await label.setValue('   ')
 
-    await wrapper.findAll('button').find(button => button.text() === 'Duplicate')!.trigger('click')
+    await wrapper.get('[aria-label="Duplicate"]').trigger('click')
     await wrapper.get('[aria-label="Make compact"]').trigger('click')
 
     // A blank label keeps the old one
@@ -138,17 +138,33 @@ describe('SearchWindow', () => {
     expect(wrapper.emitted('expand')).toHaveLength(1)
   })
 
-  it('marks the card of the open window, which makes it compact again and cannot delete it', async () => {
+  it('marks the card of the open window, which makes it compact again and can delete it', async () => {
     const { wrapper } = await mountWindow({ compact: true, active: true })
     const card = wrapper.get('button.compact-card')
 
     expect(wrapper.classes()).toContain('active')
     expect(card.attributes('aria-current')).toBe('true')
-    expect(wrapper.find('[aria-label="Delete Search 1"]').exists()).toBe(false)
 
     await card.trigger('click')
     expect(wrapper.emitted('minimize')).toHaveLength(1)
     expect(wrapper.emitted('expand')).toBeUndefined()
+
+    await wrapper.get('[aria-label="Delete Search 1"]').trigger('click')
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('counts the selected results when compact', async () => {
+    const { wrapper, search } = await mountWindow({ compact: true })
+
+    search.state.selectedHits = [regionHit, regionHit, regionHit]
+    await flushPromises()
+    expect(wrapper.get('.compact-count').text()).toBe('3 of 1,234 regions selected')
+
+    await search.setLevel('record')
+    await flushPromises()
+    search.state.selectedHits = [recordHit]
+    await flushPromises()
+    expect(wrapper.get('.compact-count').text()).toBe('1,234 matching regions · 1 record selected')
   })
 
   it('says when no index is open or nothing was searched yet', async () => {
