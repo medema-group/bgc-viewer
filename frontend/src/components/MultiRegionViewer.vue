@@ -1,7 +1,7 @@
 <template>
   <div class="multi-region-viewer">
     <p class="multi-summary">
-      Genes of {{ items.length }} {{ unit }}, each from its start; click a label to show it in its record
+      Genes of {{ items.length }} {{ unit }}, each from its start; click a label to show it in its record, drag it to reorder
       <span v-if="loading" class="multi-status" role="status">
         · Loading {{ loadedCount.toLocaleString() }} of {{ items.length.toLocaleString() }}...
       </span>
@@ -27,6 +27,7 @@
 // track's label asks for its item to be inspected in the record viewer.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { TrackViewer } from '@/TrackViewer'
+import type { TrackLabelMode } from '@/TrackViewer'
 import type { Feature, FeatureRangeProvider } from '@/services/dataProviders/types'
 import type { MultiViewItem } from '@/services/searchNavigation'
 import {
@@ -65,6 +66,9 @@ const errors = ref(new Map<string, string>())
 const loadedCount = ref(0)
 let viewer: TrackViewer | null = null
 let viewerLength = 0
+// The track order and label modes chosen in the viewer, kept when it is made anew
+let trackOrder: string[] = []
+let trackLabelModes: Record<string, TrackLabelMode> = {}
 let loadRequest = 0
 
 const unit = computed(() => `${props.itemKind}${props.items.length === 1 ? '' : 's'}`)
@@ -94,6 +98,10 @@ function render() {
       zoomExtent: [1, Math.max(1000, length / 100)],
       showTrackLabels: true,
       hideEmptyTracks: false,
+      trackOrder,
+      onTrackOrderChange: order => { trackOrder = order },
+      trackLabelModes,
+      onTrackLabelModesChange: modes => { trackLabelModes = modes },
       onTrackLabelClick: track => {
         const item = props.items.find(candidate => candidate.key === track.id)
         if (item) emit('inspect', item)

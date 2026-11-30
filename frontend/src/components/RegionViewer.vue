@@ -161,6 +161,34 @@ export default {
         // The choice then lasts until the page is reloaded
       }
     }
+    // The order of the tracks and their label modes, as chosen in the viewer, kept like the above
+    const TRACK_ORDER_KEY = 'bgc-viewer-track-order'
+    const TRACK_LABEL_MODES_KEY = 'bgc-viewer-track-label-modes'
+    const readStored = (key, fallback) => {
+      try {
+        const value = JSON.parse(localStorage.getItem(key))
+        return value ?? fallback
+      } catch {
+        return fallback
+      }
+    }
+    let trackOrder = readStored(TRACK_ORDER_KEY, [])
+    let trackLabelModes = readStored(TRACK_LABEL_MODES_KEY, {})
+    const store = (key, value) => {
+      try {
+        localStorage.setItem(key, JSON.stringify(value))
+      } catch {
+        // The choice then lasts until the page is reloaded
+      }
+    }
+    const setTrackOrder = (order) => {
+      trackOrder = order
+      store(TRACK_ORDER_KEY, order)
+    }
+    const setTrackLabelModes = (modes) => {
+      trackLabelModes = modes
+      store(TRACK_LABEL_MODES_KEY, modes)
+    }
     const selectedAnnotation = ref(null) // Track the selected annotation for highlighting
     const ANNOTATION_THRESHOLD = 500 // Max annotations to render before showing placeholder
     const REGION_ZOOM_DURATION = 1500 // Duration (ms) of the zoom out, pan and zoom in to a selected region
@@ -459,6 +487,10 @@ export default {
         showTrackLabels: false,
         hideEmptyTracks,
         onHideEmptyTracksChange: setHideEmptyTracks,
+        trackOrder,
+        onTrackOrderChange: setTrackOrder,
+        trackLabelModes,
+        onTrackLabelModesChange: setTrackLabelModes,
         menuItems: getMenuItems,
         onAnnotationClick: (annotation, track) => {
           console.log('Clicked annotation:', annotation, 'on track:', track)

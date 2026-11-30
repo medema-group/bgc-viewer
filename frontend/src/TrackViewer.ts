@@ -38,6 +38,35 @@ export type AnnotationData = {
   data?: any; // Optional reference to original data object
 }
 
+// How a track shows the labels of its annotations: 'never' hides them, 'hover' shows them on
+// hover, 'auto' always where they don't overlap other labels and on hover otherwise
+export type TrackLabelMode = 'never' | 'hover' | 'auto' | 'always';
+
+const TRACK_LABEL_MODES: Array<{ mode: TrackLabelMode; label: string }> = [
+  { mode: 'never', label: 'Hide' },
+  { mode: 'hover', label: 'On hover' },
+  { mode: 'auto', label: 'Auto' },
+  { mode: 'always', label: 'Always' }
+];
+
+/**
+ * The tracks in an order of track ids. The tracks it does not name keep their place after
+ * the track before them in their own order, or go first.
+ */
+export function orderTracks<T extends { id: string }>(tracks: T[], order: string[]): T[] {
+  if (order.length === 0) return tracks;
+  const rank = new Map(order.map((id, index) => [id, index]));
+  const result = tracks
+    .filter(track => rank.has(track.id))
+    .sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+  tracks.forEach((track, index) => {
+    if (rank.has(track.id)) return;
+    // The track before it is placed already, being earlier in the tracks' own order
+    result.splice(index === 0 ? 0 : result.indexOf(tracks[index - 1]) + 1, 0, track);
+  });
+  return result;
+}
+
 export type DrawingPrimitiveType = 'horizontal-line' | 'background';
 
 export type DrawingPrimitive = {
@@ -85,6 +114,15 @@ export interface TrackViewerConfig {
   onTrackLabelClick?: (track: TrackData) => void;
   // Extra items shown at the top of the options menu, read each time the menu opens
   menuItems?: () => MenuItem[];
+  // Extra items shown at the bottom of a track's menu, which opens when it is right clicked
+  trackMenuItems?: (track: TrackData) => MenuItem[];
+  // The order of the tracks by id, as dragged before; see orderTracks() for tracks it leaves out
+  trackOrder?: string[];
+  // Called when the tracks are reordered, with the order of all ids the order knows
+  onTrackOrderChange?: (order: string[]) => void;
+  // Label modes chosen for tracks by id; other tracks show labels as their annotations ask
+  trackLabelModes?: Record<string, TrackLabelMode>;
+  onTrackLabelModesChange?: (modes: Record<string, TrackLabelMode>) => void;
 }
 
 
@@ -110,8 +148,28 @@ export class TrackViewer {
   private static readonly ZOOM_TO_ANNOTATION_FILL = 0.75; // Fraction of the view an annotation zoomed to takes up, the rest is split as margin on both sides
   private contextMenuController?: ContextMenuController;
   private showTrackLabels: boolean;
-  private showAllAnnotationLabels: boolean = false;
   private hideEmptyTracks: boolean;
+  // The tracks as given, before they are put in the user's order
+  private sourceTracks: TrackData[] = [];
+  // Track ids in the order the user dragged them in, including tracks no longer shown; empty
+  // for the given order
+  private trackOrder: string[];
+  // The label modes the user chose per track, overriding those of its annotations
+  private trackLabelModes: Map<string, TrackLabelMode>;
+  // A track being dragged by its label to another place
+  private trackDrag: {
+    id: string;
+    startY: number;
+    startTop: number;
+    shown: TrackData[];
+    // The middles of the other shown tracks where they were when the drag started
+    middles: number[];
+    index: number;
+    active: boolean;
+  } | null = null;
+  private static readonly TRACK_DRAG_THRESHOLD = 4; // Pixels a label moves before it is dragged
+  private static readonly HANDLE_HOVER_FILL = 'rgba(0, 0, 0, 0.04)';
+  private static readonly HANDLE_DRAG_FILL = 'rgba(25, 118, 210, 0.12)';
   // Vertical position of each shown track; hidden tracks are left out
   private trackYPositions = new Map<string, number>();
   // The ids of the shown tracks when the layout was last applied, to skip unchanged layouts
@@ -168,8 +226,15 @@ export class TrackViewer {
       onDomainChange: config.onDomainChange || (() => {}),
       onHideEmptyTracksChange: config.onHideEmptyTracksChange || (() => {}),
       onTrackLabelClick: config.onTrackLabelClick || (() => {}),
-      menuItems: config.menuItems || (() => [])
+      menuItems: config.menuItems || (() => []),
+      trackMenuItems: config.trackMenuItems || (() => []),
+      trackOrder: config.trackOrder || [],
+      onTrackOrderChange: config.onTrackOrderChange || (() => {}),
+      trackLabelModes: config.trackLabelModes || {},
+      onTrackLabelModesChange: config.onTrackLabelModesChange || (() => {})
     };
+    this.trackOrder = [...this.config.trackOrder];
+    this.trackLabelModes = new Map(Object.entries(this.config.trackLabelModes));
 
     // Store the original left margin as minimum
     this.originalLeftMargin = this.config.margin.left;
@@ -284,6 +349,23 @@ export class TrackViewer {
 
     // Create context menu UI (delegated to separate module)
     this.createContextMenu();
+
+    // Right clicking a track, or its label, opens the track's menu
+    this.svg.on('contextmenu', (event: MouseEvent) => {
+      const track = this.trackAt(d3.pointer(event, this.chart.node())[1]);
+      if (!track) return;
+      event.preventDefault();
+      this.hideTooltip();
+      this.openTrackMenu(track, event.clientX, event.clientY);
+    });
+  }
+
+  // The shown track at a vertical position in the chart, if any
+  private trackAt(y: number): TrackData | undefined {
+    return this.data.tracks.find(track => {
+      const top = this.trackYPositions.get(track.id);
+      return top !== undefined && y >= top && y < top + this.getTrackHeight(track);
+    });
   }
   private initializeZoom(): void {
     const chartWidth = this.config.width - this.config.margin.left - this.config.margin.right;
@@ -365,10 +447,46 @@ export class TrackViewer {
           { type: 'separator' },
           { label: 'Show track labels', action: () => this.toggleTrackLabels(), checked: () => this.showTrackLabels },
           { label: 'Hide empty tracks', action: () => this.toggleHideEmptyTracks(), checked: () => this.hideEmptyTracks },
-          { label: 'Show all annotation labels', action: () => this.toggleAllAnnotationLabels(), checked: () => this.showAllAnnotationLabels }
+          ...(this.trackOrder.length > 0 ? [{ label: 'Reset track order', action: () => this.setTrackOrder([]) }] : [])
         ];
       }
     });
+  }
+
+  // The items of a track's menu: its label mode, and the caller's items
+  private getTrackMenuItems(track: TrackData): MenuItem[] {
+    const chosen = this.trackLabelModes.get(track.id);
+    // The default is what the annotations ask, if they agree
+    const ownModes = new Set(this.data.annotations
+      .filter(annotation => annotation.trackId === track.id && annotation.label && annotation.showLabel !== 'never')
+      .map(annotation => annotation.showLabel || 'hover'));
+    const ownMode = ownModes.size === 1 ? TRACK_LABEL_MODES.find(({ mode }) => ownModes.has(mode)) : undefined;
+    const extraItems = this.config.trackMenuItems(track);
+
+    return [
+      { type: 'header', label: track.label },
+      {
+        label: 'Annotation labels',
+        children: [
+          {
+            label: ownMode ? `Default (${ownMode.label.toLowerCase()})` : 'Default',
+            checked: () => !this.trackLabelModes.has(track.id),
+            action: () => this.setTrackLabelMode(track.id, null)
+          },
+          { type: 'separator' },
+          ...TRACK_LABEL_MODES.map(({ mode, label }) => ({
+            label,
+            checked: () => this.trackLabelModes.get(track.id) === mode,
+            action: () => this.setTrackLabelMode(track.id, mode)
+          }))
+        ]
+      },
+      ...(extraItems.length > 0 ? [{ type: 'separator' as const }, ...extraItems] : [])
+    ];
+  }
+
+  private openTrackMenu(track: TrackData, clientX: number, clientY: number): void {
+    this.contextMenuController?.openAt(clientX, clientY, this.getTrackMenuItems(track));
   }
 
   private saveAsSVG(): void {
@@ -597,6 +715,7 @@ export class TrackViewer {
     const chartHeight = this.config.height - this.config.margin.top - this.config.margin.bottom;
 
     this.chart.attr('transform', `translate(${this.config.margin.left},${this.config.margin.top})`);
+    this.updateLabelHandles();
     this.x.range([0, chartWidth]);
     this.svg.select('clipPath rect').attr('width', chartWidth);
     this.clippedChart.select('.chart-background').attr('width', chartWidth);
@@ -625,16 +744,16 @@ export class TrackViewer {
     this.config.onHideEmptyTracksChange(this.hideEmptyTracks);
   }
 
-  private toggleAllAnnotationLabels(): void {
-    this.showAllAnnotationLabels = !this.showAllAnnotationLabels;
-    
-    // Update all annotation labels in the labels layer
-    this.clippedChart.selectAll<SVGGElement, unknown>('.annotation-labels-layer .annotation-label-group')
-      .each((_, i, nodes) => this.applyLabelVisibility(d3.select(nodes[i])));
+  // How an annotation's label is shown: as its track's chosen mode, or as the annotation asks.
+  // Annotations that never have a label keep that.
+  private labelModeOf(annotation: AnnotationData): string {
+    const own = annotation.showLabel || 'hover';
+    if (own === 'never') return own;
+    return this.trackLabelModes.get(annotation.trackId) ?? own;
   }
 
-  // Show or hide a label group according to its showLabel mode and the
-  // showAllAnnotationLabels toggle (hover is handled by the annotation's event handlers)
+  // Show or hide a label group according to its showLabel mode (hover is handled by the
+  // annotation's event handlers)
   private applyLabelVisibility(labelGroup: Selection<SVGGElement, unknown, null, undefined>): void {
     const label = labelGroup.select('.annotation-label');
     const showLabel = label.attr('data-show-label');
@@ -644,8 +763,6 @@ export class TrackViewer {
       visible = true;
     } else if (showLabel === 'never') {
       visible = false;
-    } else if (this.showAllAnnotationLabels) {
-      visible = true;
     } else if (showLabel === 'auto') {
       // Set by updateAutoLabelFits()
       visible = label.attr('data-fits') === 'true';
@@ -760,11 +877,47 @@ export class TrackViewer {
           this.config.onTrackLabelClick(d);
         })
         .on('keydown', (event: KeyboardEvent, d: TrackData) => {
+          // Alt with the arrow keys moves the track; the menu key opens its menu
+          if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+            event.preventDefault();
+            this.moveTrack(d.id, event.key === 'ArrowUp' ? -1 : 1);
+            this.focusTrackLabel(d.id);
+            return;
+          }
+          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+            event.preventDefault();
+            const rect = (event.currentTarget as Element).getBoundingClientRect();
+            this.openTrackMenu(d, rect.left, rect.bottom);
+            return;
+          }
           if (event.key !== 'Enter' && event.key !== ' ') return;
           event.preventDefault();
           this.config.onTrackLabelClick(d);
         });
     }
+
+    // The label column of each track is a handle to drag the track to another place by
+    this.labelGroups
+      .selectAll('.track-label-handle')
+      .data((d: TrackData) => [d])
+      .join(enter => enter.insert('rect', ':first-child'))
+      .attr('class', 'track-label-handle')
+      .attr('y', 0)
+      .attr('height', (d: TrackData) => this.getTrackHeight(d))
+      .style('fill', 'transparent')
+      .style('cursor', 'grab')
+      .on('mouseenter', (event: MouseEvent) => { d3.select(event.currentTarget as SVGRectElement).style('fill', TrackViewer.HANDLE_HOVER_FILL); })
+      .on('mouseleave', (event: MouseEvent) => { d3.select(event.currentTarget as SVGRectElement).style('fill', 'transparent'); });
+    this.updateLabelHandles();
+    this.labelGroups.call(
+      (d3.drag() as any)
+        .container(() => this.chart.node()!)
+        .clickDistance(TrackViewer.TRACK_DRAG_THRESHOLD)
+        .filter((event: any) => !event.ctrlKey && !event.button)
+        .on('start', (event: any, d: TrackData) => this.startTrackDrag(event.y, d))
+        .on('drag', (event: any, d: TrackData) => this.dragTrack(event.y, d))
+        .on('end', (_event: any, d: TrackData) => this.endTrackDrag(d))
+    );
 
     this.labelGroups
       .selectAll('.track-label')
@@ -778,6 +931,114 @@ export class TrackViewer {
       .text((d: TrackData) => d.label);
 
     this.applyTrackLayout(true);
+  }
+
+  // The drag handles span the label column, whose width follows the labels
+  private updateLabelHandles(): void {
+    this.labelGroups?.selectAll('.track-label-handle')
+      .attr('x', -this.config.margin.left)
+      .attr('width', this.config.margin.left);
+  }
+
+  // Place a track and its label at a vertical position, in a transition when a duration is given
+  private positionTrack(id: string, y: number, duration: number = 0): void {
+    [this.trackGroups, this.labelGroups].forEach(groups => {
+      const group = groups.filter((d: TrackData) => d.id === id);
+      const target = duration > 0 ? group.transition('track-drag').duration(duration) : group.interrupt('track-drag');
+      (target as any).attr('transform', `translate(0, ${y})`);
+    });
+  }
+
+  private startTrackDrag(y: number, track: TrackData): void {
+    const top = this.trackYPositions.get(track.id);
+    if (top === undefined) return;
+    const shown = this.getShownTracks();
+    const middles = shown
+      .filter(other => other.id !== track.id)
+      .map(other => this.trackYPositions.get(other.id)! + this.getTrackHeight(other) / 2);
+    this.trackDrag = { id: track.id, startY: y, startTop: top, shown, middles, index: shown.indexOf(track), active: false };
+  }
+
+  // Move the dragged track with the pointer, and the others out of the way of where it would go
+  private dragTrack(y: number, track: TrackData): void {
+    const drag = this.trackDrag;
+    if (!drag || drag.id !== track.id) return;
+    const dy = y - drag.startY;
+    if (!drag.active) {
+      if (Math.abs(dy) < TrackViewer.TRACK_DRAG_THRESHOLD) return;
+      drag.active = true;
+      this.hideTooltip();
+      this.svg.classed('track-dragging', true).style('cursor', 'grabbing');
+      // The labels of annotations stay behind in their own layer, so they are hidden meanwhile
+      this.clippedChart.select('.annotation-labels-layer').style('display', 'none');
+      [this.trackGroups, this.labelGroups].forEach(groups =>
+        groups.filter((d: TrackData) => d.id === track.id).classed('dragging', true).raise());
+      this.trackGroups.filter((d: TrackData) => d.id === track.id).style('opacity', 0.8);
+      this.labelGroups.filter((d: TrackData) => d.id === track.id)
+        .select('.track-label-handle').style('fill', TrackViewer.HANDLE_DRAG_FILL);
+    }
+
+    const height = this.getTrackHeight(track);
+    const top = Math.max(0, Math.min(this.getTotalTracksHeight() - height, drag.startTop + dy));
+    this.positionTrack(track.id, top);
+
+    // It passes another track when its middle passes where that track's middle was. Where
+    // it is dragged to counts, not where it is shown: at the top and bottom it is held back
+    // by the edge, and its middle may not reach the middle of the track at the edge
+    const others = drag.shown.filter(other => other.id !== track.id);
+    const middle = drag.startTop + dy + height / 2;
+    const index = drag.middles.filter(otherMiddle => otherMiddle < middle).length;
+    if (index === drag.index) return;
+    drag.index = index;
+    let next = 0;
+    others.forEach((other, i) => {
+      if (i === index) next += height;
+      this.positionTrack(other.id, next, 150);
+      next += this.getTrackHeight(other);
+    });
+  }
+
+  private endTrackDrag(track: TrackData): void {
+    const drag = this.trackDrag;
+    this.trackDrag = null;
+    if (!drag || drag.id !== track.id || !drag.active) return;
+
+    this.svg.classed('track-dragging', false).style('cursor', '');
+    this.clippedChart.select('.annotation-labels-layer').style('display', null);
+    [this.trackGroups, this.labelGroups].forEach(groups => groups.classed('dragging', false).interrupt('track-drag'));
+    this.trackGroups.style('opacity', null);
+    this.labelGroups.select('.track-label-handle').style('fill', 'transparent');
+
+    const others = drag.shown.filter(other => other.id !== track.id);
+    if (others.length > 0 && drag.index !== drag.shown.indexOf(track)) {
+      // Among all tracks, hidden ones too, it goes right after the shown track it was dropped
+      // below, or right before the one it was dropped above
+      const ids = this.data.tracks.map(other => other.id).filter(id => id !== track.id);
+      const at = drag.index > 0
+        ? ids.indexOf(others[drag.index - 1].id) + 1
+        : ids.indexOf(others[0].id);
+      ids.splice(at, 0, track.id);
+      this.applyTrackOrder(ids);
+    } else {
+      // Dropped where it was
+      this.applyTrackLayout(true);
+      this.drawTracks();
+    }
+  }
+
+  // Put the tracks in a new order of the user's, kept for tracks that come and go
+  private applyTrackOrder(ids: string[]): void {
+    // The tracks of the old order that aren't there now keep their place after the track before them
+    const known = [...this.trackOrder, ...ids.filter(id => !this.trackOrder.includes(id))];
+    this.trackOrder = orderTracks(known.map(id => ({ id })), ids).map(({ id }) => id);
+    this.data.tracks = orderTracks(this.sourceTracks, this.trackOrder);
+    this.applyTrackLayout(true);
+    this.drawTracks();
+    this.config.onTrackOrderChange([...this.trackOrder]);
+  }
+
+  private focusTrackLabel(id: string): void {
+    (this.labelGroups.filter((d: TrackData) => d.id === id).node() as SVGGElement | null)?.focus();
   }
 
   private drawTracks(): void {
@@ -959,7 +1220,7 @@ export class TrackViewer {
       })
       .on('mouseout', () => {
         element.classed('hovered', false);
-        // Hide hover labels if needed, but respect the showAllAnnotationLabels toggle
+        // Hide hover labels again, unless their mode shows them
         this.clippedChart.selectAll<SVGGElement, unknown>(`.annotation-label-group[data-annotation-id="${annotation.id}"]`)
           .each((_, i, nodes) => {
             const labelGroup = d3.select(nodes[i]);
@@ -980,7 +1241,7 @@ export class TrackViewer {
     });
 
     // Collect label data for rendering in a separate layer
-    if (labelsData && annotation.label && annotation.showLabel !== 'never') {
+    if (labelsData && annotation.label && this.labelModeOf(annotation) !== 'never') {
       labelsData.push({ annotation, trackData, x, y, width, height, trackY });
     }
   }
@@ -1276,7 +1537,7 @@ export class TrackViewer {
     height: number
   ): void {
     // Check if label should be shown (default to 'hover')
-    const showLabel = annotation.showLabel || 'hover';
+    const showLabel = this.labelModeOf(annotation);
     if (!annotation.label) {
       return;
     }
@@ -1518,8 +1779,9 @@ export class TrackViewer {
 
   // Public API methods
   public setData(data: TrackViewerData): void {
+    this.sourceTracks = [...data.tracks];
     this.data = {
-      tracks: data.tracks,
+      tracks: orderTracks(this.sourceTracks, this.trackOrder),
       annotations: data.annotations,
       primitives: data.primitives || []
     };
@@ -1529,7 +1791,8 @@ export class TrackViewer {
   }
 
   public addTrack(track: TrackData, annotations?: AnnotationData[], primitives?: DrawingPrimitive[]): void {
-    this.data.tracks.push(track);
+    this.sourceTracks.push(track);
+    this.data.tracks = orderTracks(this.sourceTracks, this.trackOrder);
     if (annotations) {
       this.data.annotations.push(...annotations);
     }
@@ -1545,6 +1808,7 @@ export class TrackViewer {
   }
 
   public removeTrack(trackId: string): void {
+    this.sourceTracks = this.sourceTracks.filter(track => track.id !== trackId);
     this.data.tracks = this.data.tracks.filter(track => track.id !== trackId);
     this.data.annotations = this.data.annotations.filter(annotation => annotation.trackId !== trackId);
     this.data.primitives = (this.data.primitives || []).filter(primitive => primitive.trackId !== trackId);
@@ -1578,13 +1842,55 @@ export class TrackViewer {
     }
   }
 
-  // Hide the tracks without annotations in the visible domain, or show all tracks again
   // Mark the label of one track as selected, or of none
   public setSelectedTrack(trackId: string | null): void {
     this.selectedTrackId = trackId;
     this.labelGroups?.classed('selected', (d: TrackData) => d.id === trackId);
   }
 
+  // Show the labels of a track's annotations in a mode, or as the annotations ask with null
+  public setTrackLabelMode(trackId: string, mode: TrackLabelMode | null): void {
+    if (mode === null) this.trackLabelModes.delete(trackId);
+    else this.trackLabelModes.set(trackId, mode);
+    this.drawTracks();
+    this.config.onTrackLabelModesChange(this.getTrackLabelModes());
+  }
+
+  public getTrackLabelModes(): Record<string, TrackLabelMode> {
+    return Object.fromEntries(this.trackLabelModes);
+  }
+
+  // Move a shown track up (-1) or down (1) past the shown tracks next to it
+  public moveTrack(trackId: string, offset: number): void {
+    const shown = this.getShownTracks();
+    const from = shown.findIndex(track => track.id === trackId);
+    const to = from + offset;
+    if (from < 0 || to < 0 || to >= shown.length) return;
+    const ids = this.data.tracks.map(track => track.id).filter(id => id !== trackId);
+    const neighbour = ids.indexOf(shown[to].id);
+    ids.splice(offset < 0 ? neighbour : neighbour + 1, 0, trackId);
+    this.applyTrackOrder(ids);
+  }
+
+  // Put the tracks in an order of ids, or in the given order again with an empty one
+  public setTrackOrder(order: string[]): void {
+    if (order.length === 0) {
+      this.trackOrder = [];
+      this.data.tracks = [...this.sourceTracks];
+      this.applyTrackLayout(true);
+      this.drawTracks();
+      this.config.onTrackOrderChange([]);
+      return;
+    }
+    this.trackOrder = [];
+    this.applyTrackOrder(orderTracks(this.sourceTracks, order).map(track => track.id));
+  }
+
+  public getTrackOrder(): string[] {
+    return this.data.tracks.map(track => track.id);
+  }
+
+  // Hide the tracks without annotations in the visible domain, or show all tracks again
   public setHideEmptyTracks(hide: boolean): void {
     if (hide === this.hideEmptyTracks) {
       return;
