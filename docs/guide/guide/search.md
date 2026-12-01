@@ -69,9 +69,10 @@ what they list; **Regions** is selected when an index opens.
   its organism, description, and region and feature counts.
 
 The counter below the table counts matching protoclusters at the protocluster
-level and matching regions otherwise, records included. The toggle also applies to the
-**External data** window, which lists the regions or records of loaded files; it
-lists regions at the protocluster level too.
+level and matching regions otherwise, records included. The **External data**
+window has a toggle of its own, which lists the protoclusters, regions or records of
+loaded files and antiSMASH DB or MIBiG entries. Protoclusters are listed for records
+annotated by antiSMASH.
 
 Click a column heading to sort by it, again to reverse the order, and a third
 time to go back to the default order. Only columns with one value per region

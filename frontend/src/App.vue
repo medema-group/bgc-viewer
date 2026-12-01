@@ -62,6 +62,7 @@
               :class="view === 'normal' ? 'focused' : 'docked'"
               :records="externalRecords.records.value"
               :regions="externalRecords.regions.value"
+              :protoclusters="externalRecords.protoclusters.value"
               :selected-keys="selectedExternalKeys"
               :loading="externalRecords.loading.value"
               :error="externalRecords.error.value"
@@ -72,7 +73,7 @@
               @minimize="focusViewer"
               @load="loadDialogOpen = true"
               @select="handleExternalSelected"
-              @select-regions="handleExternalRegionsSelected"
+              @select-parts="handleExternalPartsSelected"
               @remove-source="handleRemoveSource"
             />
           </template>
@@ -223,8 +224,9 @@ import {
   EXTERNAL_SELECTION_STORAGE_KEY,
   UPLOAD_SOURCE,
   isUploadKey,
-  multiViewItemFromExternalRegion,
+  multiViewItemFromExternalPart,
   parseSavedExternalSelection,
+  protoclusterNumberOf,
   useExternalRecords
 } from '@/composables/useExternalRecords'
 import { EXTERNAL_WINDOW, VIEWER, useWorkspace } from '@/composables/useWorkspace'
@@ -289,9 +291,11 @@ export default {
     const workspace = useWorkspace(() => apiProvider, { storage })
     const externalRecords = useExternalRecords()
     const loadDialogOpen = ref(false)
-    // The keys of the selected external record, or of the selected external regions
+    // The keys of the selected external record, or of its selected regions or protoclusters
     const selectedExternalKeys = ref([])
     const externalLevel = ref('region')
+    // The regions and protoclusters of the external records, which can be compared
+    const externalParts = computed(() => [...externalRecords.regions.value, ...externalRecords.protoclusters.value])
 
     // The selection among the uploads is kept like the uploads themselves, which come
     // back with the page from browser storage; it is selected again once they are back,
@@ -464,10 +468,10 @@ export default {
         const level = search.state.searchedLevel
         search.state.selectedHits.forEach(hit => entries.push({ windowId: id, level, hit }))
       })
-      const regionsByKey = new Map(externalRecords.regions.value.map(region => [region.key, region]))
+      const partsByKey = new Map(externalParts.value.map(part => [part.key, part]))
       const recordsByKey = new Map(externalRecords.records.value.map(record => [record.key, record]))
       selectedExternalKeys.value.forEach(key => {
-        if (regionsByKey.has(key)) entries.push({ windowId: EXTERNAL_WINDOW, externalRegion: regionsByKey.get(key) })
+        if (partsByKey.has(key)) entries.push({ windowId: EXTERNAL_WINDOW, externalPart: partsByKey.get(key) })
         else if (recordsByKey.has(key)) entries.push({ windowId: EXTERNAL_WINDOW, externalRecord: recordsByKey.get(key) })
       })
       return entries
@@ -478,15 +482,16 @@ export default {
         const item = multiViewItemFromHit(entry.level, entry.hit)
         return item && { ...item, provider: apiProvider }
       }
-      return entry.externalRegion ? multiViewItemFromExternalRegion(entry.externalRegion) : null
+      return entry.externalPart ? multiViewItemFromExternalPart(entry.externalPart) : null
     }
 
     const showEntry = (entry) => {
       if (entry.hit) {
         const { level, hit } = entry
         showRecord(apiProvider, recordSelectionFromHit(level, hit), regionIdFromHit(level, hit), protoclusterNumberFromHit(level, hit))
-      } else if (entry.externalRegion) {
-        showRecord(entry.externalRegion.record.provider, entry.externalRegion.record, entry.externalRegion.regionId)
+      } else if (entry.externalPart) {
+        const { record, regionId } = entry.externalPart
+        showRecord(record.provider, record, regionId, protoclusterNumberOf(entry.externalPart))
       } else {
         showRecord(entry.externalRecord.provider, entry.externalRecord)
       }
@@ -518,8 +523,8 @@ export default {
         if (!keepOthers || !canMultiSelect(search.state.searchedLevel)) search.state.selectedHits = []
       })
       if (windowId !== EXTERNAL_WINDOW) {
-        const regionKeys = new Set(externalRecords.regions.value.map(region => region.key))
-        const recordSelected = selectedExternalKeys.value.some(key => !regionKeys.has(key))
+        const partKeys = new Set(externalParts.value.map(part => part.key))
+        const recordSelected = selectedExternalKeys.value.some(key => !partKeys.has(key))
         if (!keepOthers || recordSelected) selectedExternalKeys.value = []
       }
       setOwn()
@@ -538,9 +543,9 @@ export default {
       })
     }
 
-    const handleExternalRegionsSelected = (regions, { exclusive } = { exclusive: true }) => {
+    const handleExternalPartsSelected = (parts, { exclusive } = { exclusive: true }) => {
       changeSelection(EXTERNAL_WINDOW, { exclusive, comparable: true }, () => {
-        selectedExternalKeys.value = regions.map(region => region.key)
+        selectedExternalKeys.value = parts.map(part => part.key)
       })
     }
 
@@ -554,7 +559,7 @@ export default {
     // External records that are gone, or loaded anew, are no longer selected or shown
     const dropViewerIfUnloaded = () => {
       const records = externalRecords.records.value
-      const keys = new Set([...records.map(record => record.key), ...externalRecords.regions.value.map(region => region.key)])
+      const keys = new Set([...records.map(record => record.key), ...externalParts.value.map(part => part.key)])
       const providers = new Set([apiProvider, ...records.map(record => record.provider)])
       const kept = selectedExternalKeys.value.filter(key => keys.has(key))
       const stale = kept.length !== selectedExternalKeys.value.length
@@ -591,7 +596,7 @@ export default {
     const restoreExternalSelection = (keys) => {
       const loaded = new Set([
         ...externalRecords.records.value.map(record => record.key),
-        ...externalRecords.regions.value.map(region => region.key)
+        ...externalParts.value.map(part => part.key)
       ])
       const kept = keys.filter(key => loaded.has(key))
       if (kept.length === 0) return
@@ -755,7 +760,7 @@ export default {
       initialProtoclusterNumber,
       handleSearchSelected,
       handleExternalSelected,
-      handleExternalRegionsSelected,
+      handleExternalPartsSelected,
       handleLoaded,
       handleRemoveSource,
       handleIndexChanged,

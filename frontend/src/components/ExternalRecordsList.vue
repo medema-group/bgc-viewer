@@ -3,7 +3,7 @@
     <p v-if="loading" class="loading-note">Loading...</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div class="table-scroll">
-      <table v-if="level === 'region'">
+      <table v-if="level !== 'record'">
         <thead>
           <tr>
             <th scope="col" class="pick">
@@ -11,14 +11,15 @@
                 type="checkbox"
                 :checked="shownState === 'all'"
                 :indeterminate="shownState === 'some'"
-                :disabled="regions.length === 0"
-                :title="shownState === 'all' ? 'Deselect all regions' : 'Select all regions'"
-                aria-label="Select all regions"
+                :disabled="parts.length === 0"
+                :title="shownState === 'all' ? `Deselect all ${partsName}` : `Select all ${partsName}`"
+                :aria-label="`Select all ${partsName}`"
                 @change="toggleShown"
               >
             </th>
             <th scope="col">Record</th>
             <th scope="col" class="number">Region</th>
+            <th v-if="byProtocluster" scope="col" class="number">Protocluster</th>
             <th scope="col" class="number">Length (kb)</th>
             <th scope="col">Products</th>
             <th scope="col">Source</th>
@@ -28,44 +29,45 @@
         </thead>
         <tbody>
           <tr
-            v-for="(region, index) in regions"
-            :key="region.key"
-            :class="{ selected: isSelected(region) }"
-            :aria-selected="isSelected(region)"
+            v-for="(part, index) in parts"
+            :key="part.key"
+            :class="{ selected: isSelected(part) }"
+            :aria-selected="isSelected(part)"
             tabindex="0"
-            @click="handleRowClick(region, index, $event)"
-            @keydown.enter="selectOnly(region, index)"
-            @keydown.space.prevent="handleSpace(region, index)"
+            @click="handleRowClick(part, index, $event)"
+            @keydown.enter="selectOnly(part, index)"
+            @keydown.space.prevent="handleSpace(part, index)"
           >
-            <td class="pick" @click.stop.self="handleCheckboxCellClick(region, index, $event)">
+            <td class="pick" @click.stop.self="handleCheckboxCellClick(part, index, $event)">
               <input
                 type="checkbox"
-                :checked="isSelected(region)"
-                :aria-label="`Select ${region.record.recordId} region ${region.regionNumber}`"
+                :checked="isSelected(part)"
+                :aria-label="`Select ${partName(part)}`"
                 tabindex="-1"
-                @click.stop="handleCheckboxClick(region, index, $event)"
+                @click.stop="handleCheckboxClick(part, index, $event)"
               >
             </td>
-            <td>{{ region.record.recordId }}</td>
-            <td class="number">{{ region.regionNumber }}</td>
-            <td class="number">{{ formatKilobases(region.length) }}</td>
-            <td :title="region.product.join(', ')">{{ region.product.join(', ') }}</td>
-            <td>{{ region.record.sourceLabel }}</td>
-            <td class="muted" :title="region.record.filename">{{ region.record.filename }}</td>
+            <td>{{ part.record.recordId }}</td>
+            <td class="number">{{ part.regionNumber }}</td>
+            <td v-if="byProtocluster" class="number">{{ protoclusterNumberOf(part) }}</td>
+            <td class="number">{{ formatKilobases(part.length) }}</td>
+            <td :title="part.product.join(', ')">{{ part.product.join(', ') }}</td>
+            <td>{{ part.record.sourceLabel }}</td>
+            <td class="muted" :title="part.record.filename">{{ part.record.filename }}</td>
             <td class="remove">
               <button
-                v-if="startsSource(regionRecords, index)"
+                v-if="startsSource(partRecords, index)"
                 type="button"
-                :aria-label="`Remove ${region.record.sourceLabel} records`"
-                :title="`Remove ${region.record.sourceLabel} records`"
-                @click.stop="emit('remove-source', region.record.source)"
+                :aria-label="`Remove ${part.record.sourceLabel} records`"
+                :title="`Remove ${part.record.sourceLabel} records`"
+                @click.stop="emit('remove-source', part.record.source)"
               >
                 &times;
               </button>
             </td>
           </tr>
-          <tr v-if="regions.length === 0 && !loading">
-            <td colspan="8" class="empty">The external records have no regions.</td>
+          <tr v-if="parts.length === 0 && !loading">
+            <td :colspan="byProtocluster ? 9 : 8" class="empty">The external records have no {{ partsName }}.</td>
           </tr>
         </tbody>
       </table>
@@ -77,6 +79,7 @@
             <th scope="col">File</th>
             <th scope="col">Description</th>
             <th scope="col" class="number">Regions</th>
+            <th scope="col" class="number">Protoclusters</th>
             <th scope="col" class="number">Features</th>
             <th scope="col"><span class="sr-only">Remove</span></th>
           </tr>
@@ -95,6 +98,7 @@
             <td class="muted" :title="record.filename">{{ record.filename }}</td>
             <td :title="record.description">{{ record.description }}</td>
             <td class="number">{{ record.regionCount.toLocaleString() }}</td>
+            <td class="number">{{ record.protoclusters.length.toLocaleString() }}</td>
             <td class="number">{{ record.featureCount.toLocaleString() }}</td>
             <td class="remove">
               <button
@@ -116,25 +120,35 @@
 
 <script setup lang="ts">
 // Records loaded from files or external databases, beside the index search, as a
-// list of records or of their regions. Uploaded files are removed in the load
-// dialog, where they were added. One record is selected at a time; regions are
-// selected like search results, several to compare them (see useRowSelection).
+// list of records, of their regions or of their protoclusters. Uploaded files are
+// removed in the load dialog, where they were added. One record is selected at a time;
+// regions and protoclusters are selected like search results, several to compare them
+// (see useRowSelection).
 import { computed } from 'vue'
 import { useRowSelection, type SelectOptions } from '@/composables/useRowSelection'
 import type { SearchLevel } from '@/services/dataProviders/types'
-import { UPLOAD_SOURCE, type ExternalRecord, type ExternalRegion } from '@/composables/useExternalRecords'
+import {
+  UPLOAD_SOURCE,
+  protoclusterNumberOf,
+  type ExternalPart,
+  type ExternalProtocluster,
+  type ExternalRecord,
+  type ExternalRegion
+} from '@/composables/useExternalRecords'
 import { formatKilobases } from '@/utils/format'
 
 const props = withDefaults(defineProps<{
   records: ExternalRecord[]
   regions?: ExternalRegion[]
+  protoclusters?: ExternalProtocluster[]
   level?: SearchLevel
-  /** Keys of the selected record, or of the selected regions in the order they were selected. */
+  /** Keys of the selected record, or of the selected regions or protoclusters in the order they were selected. */
   selectedKeys?: string[]
   loading?: boolean
   error?: string | null
 }>(), {
   regions: () => [],
+  protoclusters: () => [],
   level: 'record',
   selectedKeys: () => [],
   loading: false,
@@ -143,16 +157,28 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   (event: 'select', record: ExternalRecord): void
-  /** The new selection of regions, and whether it replaces other windows' selections. */
-  (event: 'select-regions', regions: ExternalRegion[], options: SelectOptions): void
+  /** The new selection of regions or protoclusters, and whether it replaces other windows' selections. */
+  (event: 'select-parts', parts: ExternalPart[], options: SelectOptions): void
   (event: 'remove-source', source: string): void
 }>()
 
-const regionRecords = computed(() => props.regions.map(region => region.record))
+const byProtocluster = computed(() => props.level === 'protocluster')
+/** The rows of the region or protocluster list. */
+const parts = computed<ExternalPart[]>(() => byProtocluster.value ? props.protoclusters : props.regions)
+const partsName = computed(() => byProtocluster.value ? 'protoclusters' : 'regions')
+const partRecords = computed(() => parts.value.map(part => part.record))
 
-const selectedRegions = computed(() => {
-  const byKey = new Map(props.regions.map(region => [region.key, region]))
-  return props.selectedKeys.map(key => byKey.get(key)).filter((region): region is ExternalRegion => Boolean(region))
+const partName = (part: ExternalPart) => {
+  const protocluster = protoclusterNumberOf(part)
+  return protocluster == null
+    ? `${part.record.recordId} region ${part.regionNumber}`
+    : `${part.record.recordId} protocluster ${protocluster}`
+}
+
+// Only those of the level shown, so selecting rows replaces any of another level
+const selectedParts = computed(() => {
+  const byKey = new Map(parts.value.map(part => [part.key, part]))
+  return props.selectedKeys.map(key => byKey.get(key)).filter((part): part is ExternalPart => Boolean(part))
 })
 
 const {
@@ -164,12 +190,12 @@ const {
   handleCheckboxCellClick,
   shownState,
   toggleShown
-} = useRowSelection<ExternalRegion>({
-  rows: () => props.regions,
-  selected: () => selectedRegions.value,
-  keyOf: region => region.key,
+} = useRowSelection<ExternalPart>({
+  rows: () => parts.value,
+  selected: () => selectedParts.value,
+  keyOf: part => part.key,
   multi: () => true,
-  select: (regions, options) => emit('select-regions', regions, options)
+  select: (selected, options) => emit('select-parts', selected, options)
 })
 
 /** Whether the row at `index` is the first of a downloaded source, which carries its remove button. */

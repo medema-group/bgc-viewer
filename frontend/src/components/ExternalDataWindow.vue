@@ -17,7 +17,7 @@
     <div class="external-body">
       <div v-if="!empty" class="results-bar">
         <h3>{{ count }}</h3>
-        <LevelToggle :model-value="level" :levels="['region', 'record']" @update:model-value="emit('update:level', $event)" />
+        <LevelToggle :model-value="level" :levels="['protocluster', 'region', 'record']" @update:model-value="emit('update:level', $event)" />
       </div>
       <p v-if="empty" class="empty-note">
         Load records from your own files, or fetch them from antiSMASH DB or MIBiG, to view
@@ -27,12 +27,13 @@
         v-else
         :records="records"
         :regions="regions"
+        :protoclusters="protoclusters"
         :level="level"
         :selected-keys="selectedKeys"
         :loading="loading"
         :error="error"
         @select="emit('select', $event)"
-        @select-regions="(regions, options) => emit('select-regions', regions, options)"
+        @select-parts="(parts, options) => emit('select-parts', parts, options)"
         @remove-source="emit('remove-source', $event)"
       />
     </div>
@@ -41,22 +42,27 @@
 
 <script setup lang="ts">
 // The window of the external records, loaded beside the index, from files or external
-// databases, listed by region or by record. Only the index holds protoclusters.
-// Compact, it shows where the records came from and how many there are.
+// databases, listed by protocluster, by region or by record. Compact, it shows where
+// the records came from and how many there are.
 import { computed } from 'vue'
 import LevelToggle from './LevelToggle.vue'
 import ExternalRecordsList from './ExternalRecordsList.vue'
 import MiniWindow from './MiniWindow.vue'
-import type { ExternalRecord, ExternalRegion } from '@/composables/useExternalRecords'
+import type {
+  ExternalLevel,
+  ExternalPart,
+  ExternalProtocluster,
+  ExternalRecord,
+  ExternalRegion
+} from '@/composables/useExternalRecords'
 import type { SelectOptions } from '@/composables/useRowSelection'
-
-export type ExternalLevel = 'region' | 'record'
 
 const props = withDefaults(defineProps<{
   records: ExternalRecord[]
   regions?: ExternalRegion[]
+  protoclusters?: ExternalProtocluster[]
   level?: ExternalLevel
-  /** Keys of the selected record, or of the selected regions in the order they were selected. */
+  /** Keys of the selected record, or of the selected regions or protoclusters in the order they were selected. */
   selectedKeys?: string[]
   loading?: boolean
   error?: string | null
@@ -67,6 +73,7 @@ const props = withDefaults(defineProps<{
   active?: boolean
 }>(), {
   regions: () => [],
+  protoclusters: () => [],
   level: 'region',
   selectedKeys: () => [],
   loading: false,
@@ -82,17 +89,25 @@ const emit = defineEmits<{
   (event: 'load'): void
   (event: 'update:level', level: ExternalLevel): void
   (event: 'select', record: ExternalRecord): void
-  (event: 'select-regions', regions: ExternalRegion[], options: SelectOptions): void
+  (event: 'select-parts', parts: ExternalPart[], options: SelectOptions): void
   (event: 'remove-source', source: string): void
 }>()
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
-const count = computed(() => `${plural(props.records.length, 'record')} · ${plural(props.regions.length, 'region')}`)
+const count = computed(() => [
+  plural(props.records.length, 'record'),
+  plural(props.regions.length, 'region'),
+  plural(props.protoclusters.length, 'protocluster')
+].join(' · '))
 
 // On the card, with how many are selected, as the search windows' cards say
 const compactCount = computed(() => {
   const keys = new Set(props.selectedKeys)
+  const protoclusters = props.protoclusters.filter(protocluster => keys.has(protocluster.key)).length
+  if (protoclusters > 0) {
+    return `${protoclusters.toLocaleString()} of ${plural(props.protoclusters.length, 'protocluster')} selected`
+  }
   const regions = props.regions.filter(region => keys.has(region.key)).length
   if (regions > 0) return `${regions.toLocaleString()} of ${plural(props.regions.length, 'region')} selected`
   const records = props.records.filter(record => keys.has(record.key)).length

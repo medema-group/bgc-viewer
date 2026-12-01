@@ -1,9 +1,11 @@
 // External records, loaded beside the backend index: uploaded files and entries fetched from
 // antiSMASH DB or MIBiG. Each source keeps its own files, so loading from one
-// source leaves the records of the others in place.
+// source leaves the records of the others in place. They are listed by record, by
+// region, or by protocluster, which the records hold as features.
 import { computed, markRaw, ref } from 'vue'
 import { GenbankFileProvider, JSONFileProvider, type DataProvider } from '@/services/dataProviders'
-import type { Region } from '@/services/dataProviders/types'
+import type { Feature, Region } from '@/services/dataProviders/types'
+import { parseLocation } from '@/utils/location'
 import type { MultiViewItem } from '@/services/searchNavigation'
 import { EXTERNAL_SOURCES } from '@/services/externalSources'
 
@@ -29,7 +31,20 @@ export interface ExternalRecord {
   regionCount: number
   featureCount: number
   regions: Region[]
+  protoclusters: RecordProtocluster[]
   provider: DataProvider
+}
+
+/** A protocluster of a record, from its protocluster feature. */
+export interface RecordProtocluster {
+  number: number
+  /** The region it lies in. */
+  regionId: string
+  regionNumber: number
+  /** Its full location, 0-based and end exclusive. */
+  start: number
+  end: number
+  product: string[]
 }
 
 /** A region of an external record, for the region-level list. */
@@ -46,20 +61,37 @@ export interface ExternalRegion {
   product: string[]
 }
 
+/** A protocluster of an external record, for the protocluster-level list; listed like a region. */
+export interface ExternalProtocluster extends ExternalRegion {
+  protoclusterNumber: number
+  start: number
+  end: number
+  length: number
+}
+
+/** A region or protocluster of an external record: what can be compared. */
+export type ExternalPart = ExternalRegion | ExternalProtocluster
+
+export const isExternalProtocluster = (part: ExternalPart): part is ExternalProtocluster =>
+  'protoclusterNumber' in part
+
+export type ExternalLevel = 'protocluster' | 'region' | 'record'
+const EXTERNAL_LEVELS: ExternalLevel[] = ['protocluster', 'region', 'record']
+
 /** Where the selection among the external records is saved. */
 export const EXTERNAL_SELECTION_STORAGE_KEY = 'bgc-viewer-external-selection'
 
 /**
  * The selection among the external records as saved: the level they were listed at, and
- * the keys of the selected records or regions. Only uploads come back with the page, from
+ * the keys of the selected records, regions or protoclusters. Only uploads come back with the page, from
  * browser storage, so only their keys are saved.
  */
 export interface SavedExternalSelection {
-  level: 'region' | 'record'
+  level: ExternalLevel
   keys: string[]
 }
 
-/** Whether a record or region key is that of an uploaded file. */
+/** Whether a record, region or protocluster key is that of an uploaded file. */
 export const isUploadKey = (key: string) => key.startsWith(`${UPLOAD_SOURCE}/`)
 
 /** The saved selection that can be restored, or null when the saved value is not one. */
@@ -67,7 +99,7 @@ export function parseSavedExternalSelection(value: unknown): SavedExternalSelect
   const saved = value as Partial<SavedExternalSelection> | null
   if (!saved || typeof saved !== 'object' || !Array.isArray(saved.keys)) return null
   return {
-    level: saved.level === 'record' ? 'record' : 'region',
+    level: EXTERNAL_LEVELS.includes(saved.level as ExternalLevel) ? saved.level as ExternalLevel : 'region',
     keys: saved.keys.filter((key): key is string => typeof key === 'string' && isUploadKey(key))
   }
 }
@@ -87,10 +119,39 @@ async function providerFor(file: LoadedFile): Promise<DataProvider | null> {
   return markRaw(provider)
 }
 
+/**
+ * The protocluster features of a record, each placed in the region holding it, in order
+ * of their numbers. Only records annotated by antiSMASH have them.
+ */
+export function protoclustersOf(features: Feature[], regions: Region[]): RecordProtocluster[] {
+  const protoclusters: RecordProtocluster[] = []
+  features.filter(feature => feature.type === 'protocluster').forEach((feature, index) => {
+    const location = parseLocation(feature.location)
+    if (!location) return
+    const { start, end } = location
+    const overlaps = (region: Region) => region.start != null && region.end != null
+      && region.start < end && region.end > start
+    const region = regions.find(region => overlaps(region) && region.start! <= start && end <= region.end!)
+      ?? regions.find(overlaps)
+    if (!region) return
+    protoclusters.push({
+      number: parseInt(feature.qualifiers?.protocluster_number?.[0]) || index + 1,
+      regionId: region.id,
+      regionNumber: region.region_number,
+      start,
+      end,
+      product: feature.qualifiers?.product ?? []
+    })
+  })
+  return protoclusters.sort((a, b) => a.number - b.number)
+}
+
 async function recordsOf(source: string, provider: DataProvider): Promise<ExternalRecord[]> {
   const { records } = await provider.searchRecords('', 1, Number.MAX_SAFE_INTEGER)
   return Promise.all(records.map(async record => {
     const entryId = record.entryId ?? record.recordId
+    const { regions } = await provider.getRegions(entryId)
+    const { features } = await provider.getRecordFeatures(entryId)
     return {
       key: `${source}/${entryId}`,
       source,
@@ -101,7 +162,8 @@ async function recordsOf(source: string, provider: DataProvider): Promise<Extern
       description: record.recordInfo?.description ?? '',
       regionCount: record.regionCount ?? 0,
       featureCount: record.featureCount ?? 0,
-      regions: (await provider.getRegions(entryId)).regions,
+      regions,
+      protoclusters: protoclustersOf(features, regions),
       provider
     }
   }))
@@ -120,20 +182,43 @@ function regionsOf(record: ExternalRecord): ExternalRegion[] {
   }))
 }
 
-/** The item an external region is compared as, with its record's provider; null without an extent. */
-export function multiViewItemFromExternalRegion(region: ExternalRegion): MultiViewItem | null {
-  if (region.start == null || region.end == null) return null
-  const { record } = region
+function protoclusterPartsOf(record: ExternalRecord): ExternalProtocluster[] {
+  return record.protoclusters.map(protocluster => ({
+    key: `${record.key}#pc${protocluster.number}`,
+    record,
+    regionId: protocluster.regionId,
+    regionNumber: protocluster.regionNumber,
+    protoclusterNumber: protocluster.number,
+    start: protocluster.start,
+    end: protocluster.end,
+    length: protocluster.end - protocluster.start,
+    product: protocluster.product
+  }))
+}
+
+/** The protocluster a part is shown zoomed to in its record; null for a region. */
+export const protoclusterNumberOf = (part: ExternalPart): number | null =>
+  isExternalProtocluster(part) ? part.protoclusterNumber : null
+
+/**
+ * The item an external region or protocluster is compared as, with its record's
+ * provider; null without an extent.
+ */
+export function multiViewItemFromExternalPart(part: ExternalPart): MultiViewItem | null {
+  if (part.start == null || part.end == null) return null
+  const { record } = part
+  const protoclusterNumber = protoclusterNumberOf(part)
+  const name = protoclusterNumber == null ? `r${part.regionNumber}` : `r${part.regionNumber} pc${protoclusterNumber}`
   return {
-    key: region.key,
+    key: part.key,
     entryId: record.entryId,
     recordId: record.recordId,
     filename: record.filename,
-    label: `${record.recordId} r${region.regionNumber}`,
-    start: region.start,
-    end: region.end,
-    regionId: region.regionId,
-    protoclusterNumber: null,
+    label: `${record.recordId} ${name}`,
+    start: part.start,
+    end: part.end,
+    regionId: part.regionId,
+    protoclusterNumber,
     provider: record.provider
   }
 }
@@ -175,6 +260,9 @@ export function useExternalRecords() {
   /** The regions of every external record, in record order. */
   const regions = computed(() => records.value.flatMap(regionsOf))
 
+  /** The protoclusters of every external record, in record order. */
+  const protoclusters = computed(() => records.value.flatMap(protoclusterPartsOf))
+
   /**
    * Replace the files of one source and return its records; none when a newer
    * change to the source came first, as its result is then dropped.
@@ -213,6 +301,7 @@ export function useExternalRecords() {
   return {
     records,
     regions,
+    protoclusters,
     loading: computed(() => loading.value > 0),
     error,
     setFiles,
