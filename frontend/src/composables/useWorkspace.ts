@@ -3,11 +3,13 @@
 // size; the others are compact, so they all fit on the screen together.
 //
 // Given a storage, the search windows are saved in it as they change and come back
-// from it on the next visit: their labels, builder rows, and the searches they ran,
-// which run again once an index is open. Results are not saved.
+// from it on the next visit: their labels, builder rows, the searches they ran, which
+// run again once an index is open, and their selected hits, kept when that index is
+// the one they were selected on. Results are not saved.
 import { computed, ref, shallowReactive, shallowRef, watch } from 'vue'
 import type { BGCViewerAPIProvider } from '@/services/dataProviders/BGCViewerAPIProvider'
 import type { SearchLevel, SearchSchema, SearchSort } from '@/services/dataProviders/types'
+import type { SearchHit } from '@/services/searchNavigation'
 import { cloneRows, useAdvancedSearch, type AdvancedSearch } from '@/composables/useAdvancedSearch'
 import type { FilterRow } from '@/services/filterRows'
 
@@ -35,11 +37,15 @@ export interface SavedSearch {
   /** The rows and level of the search that ran, which runs again; null when none did. */
   searchedRows: FilterRow[] | null
   searchedLevel: SearchLevel
+  /** The hits selected among the results of the search that ran. */
+  selectedHits: SearchHit[]
 }
 
 export interface SavedWorkspace {
   version: 1
   focus: string
+  /** The index the searches last ran on, which their selections belong to; null before any. */
+  index: string | null
   searches: SavedSearch[]
 }
 
@@ -61,9 +67,18 @@ export function parseSavedWorkspace(value: unknown): SavedWorkspace | null {
       level: levelOr(search.level, 'region'),
       sort: search.sort ?? null,
       searchedRows: Array.isArray(search.searchedRows) ? search.searchedRows : null,
-      searchedLevel: levelOr(search.searchedLevel, levelOr(search.level, 'region'))
+      searchedLevel: levelOr(search.searchedLevel, levelOr(search.level, 'region')),
+      // Hits are only selected among results, so without a search that ran there are none
+      selectedHits: Array.isArray(search.searchedRows) && Array.isArray(search.selectedHits)
+        ? search.selectedHits.filter(hit => hit && typeof hit === 'object')
+        : []
     }))
-  return { version: 1, focus: typeof saved.focus === 'string' ? saved.focus : VIEWER, searches }
+  return {
+    version: 1,
+    focus: typeof saved.focus === 'string' ? saved.focus : VIEWER,
+    index: typeof saved.index === 'string' ? saved.index : null,
+    searches
+  }
 }
 
 export interface WorkspaceOptions {
@@ -79,6 +94,8 @@ export function useWorkspace(getProvider: () => BGCViewerAPIProvider | null, opt
   let counter = 0
   /** Whether an index was opened, so a new search can fetch its fields. */
   let indexOpen = false
+  /** The open index, or before one opens, the one the restored searches ran on. */
+  let index: string | null = null
 
   // Every search reads the same index, so its schema is fetched once for all of them
   let schema: Promise<SearchSchema> | null = null
@@ -128,6 +145,7 @@ export function useWorkspace(getProvider: () => BGCViewerAPIProvider | null, opt
     return {
       version: 1,
       focus: focus.value,
+      index,
       searches: searches.value.map(({ id, label, search: { state } }) => ({
         id,
         label,
@@ -135,7 +153,8 @@ export function useWorkspace(getProvider: () => BGCViewerAPIProvider | null, opt
         level: state.level,
         sort: state.sort,
         searchedRows: state.searchedRows,
-        searchedLevel: state.searchedLevel
+        searchedLevel: state.searchedLevel,
+        selectedHits: state.selectedHits
       }))
     }
   }
@@ -150,8 +169,10 @@ export function useWorkspace(getProvider: () => BGCViewerAPIProvider | null, opt
       level: search.level,
       sort: search.sort,
       searchedRows: search.searchedRows && cloneRows(search.searchedRows),
-      searchedLevel: search.searchedLevel
+      searchedLevel: search.searchedLevel,
+      selectedHits: search.selectedHits
     }))
+    index = saved.index
     // New windows are numbered after the restored ones
     counter = Math.max(0, ...saved.searches.map(search => Number(search.id.slice('search-'.length))))
     focus.value = saved.focus
@@ -180,19 +201,23 @@ export function useWorkspace(getProvider: () => BGCViewerAPIProvider | null, opt
   }
 
   /**
-   * Open the searches on a newly opened index. Each window keeps its query and
-   * runs it again if it had run. On the first index, a window that asks nothing
-   * yet lists every region; without windows, one is added to do so.
+   * Open the searches on a newly opened index, named by `indexId` (e.g. its path). Each
+   * window keeps its query and runs it again if it had run. On the first index, a window
+   * that asks nothing yet lists every region; without windows, one is added to do so.
+   * The selections stay only when the index is the one they were made on, as after a
+   * reload; this is settled before the searches run, as soon as this is called.
    */
-  async function openIndex() {
+  async function openIndex(indexId = '') {
     schema = null
     const firstIndex = !indexOpen
+    const keepSelection = index !== null && index === indexId
     indexOpen = true
+    index = indexId
     const added = searches.value.length === 0 ? addSearch() : null
     await Promise.all(searches.value.map(({ search }) =>
       (firstIndex || search === added?.search) && !search.state.searchedRows && !search.hasRules.value
         ? search.openIndex()
-        : search.reopenIndex()))
+        : search.reopenIndex({ keepSelection })))
   }
 
   const { storage } = options

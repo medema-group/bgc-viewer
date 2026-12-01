@@ -159,11 +159,14 @@ export function useAdvancedSearch(
     }
   }
 
+  // The first page of a new search starts without a selection, unless it runs again what
+  // gave the selection, as on reopening the index it was made on
   async function fetchPage(
     criteria: SearchCriteria,
     level: SearchLevel,
     page: number,
-    rows: FilterRow[] | null = state.searchedRows
+    rows: FilterRow[] | null = state.searchedRows,
+    { keepSelection = false } = {}
   ) {
     const request = ++searchRequest
     state.loading = true
@@ -178,7 +181,7 @@ export function useAdvancedSearch(
         facets: refineFields.value
       })
       if (request === searchRequest) {
-        if (page === 1) state.selectedHits = []
+        if (page === 1 && !keepSelection) state.selectedHits = []
         state.response = response
         state.searchedCriteria = criteria
         state.searchedRows = rows
@@ -200,11 +203,11 @@ export function useAdvancedSearch(
     await runRows(state.rows, state.level)
   }
 
-  async function runRows(rows: FilterRow[], level: SearchLevel) {
+  async function runRows(rows: FilterRow[], level: SearchLevel, { keepSelection = false } = {}) {
     cancelScheduledSearch()
     lastQuery = queryKey(rows)
     const pruned = pruneRows(rows)
-    await fetchPage({ filter: rowsToGroup(pruned) }, level, 1, cloneRows(pruned))
+    await fetchPage({ filter: rowsToGroup(pruned) }, level, 1, cloneRows(pruned), { keepSelection })
   }
 
   /** Search the rows after a pause in editing them, unless they ask what was searched last. */
@@ -267,14 +270,14 @@ export function useAdvancedSearch(
     state.rows = [conditionRow(createCondition(RAW_QUERY_FIELD, 'matches', query))]
   }
 
-  function clearResults() {
+  function clearResults({ keepSelection = false } = {}) {
     searchRequest += 1
     lastQuery = null
     cancelScheduledSearch()
     state.response = null
     state.searchedCriteria = null
     state.searchedRows = null
-    state.selectedHits = []
+    if (!keepSelection) state.selectedHits = []
     state.loading = false
     state.error = null
     state.page = 1
@@ -292,16 +295,19 @@ export function useAdvancedSearch(
    * Run the same query on a newly opened index: the builder rows and level are
    * kept, the schema is fetched again, and the search that gave the shown results
    * runs again first; edits made to the rows since are searched after a pause, as
-   * any edit is. A search under way runs again as asked.
+   * any edit is. A search under way runs again as asked. The selected hits are kept
+   * when asked, as when the index is the one they were selected on; the search that
+   * ran is the one they came from.
    */
-  async function reopenIndex() {
+  async function reopenIndex({ keepSelection = false } = {}) {
     const running = state.loading
     const rows = running ? pruneRows(state.rows) : state.searchedRows
     const level = running ? state.level : state.searchedLevel
-    clearResults()
+    const keep = keepSelection && !running
+    clearResults({ keepSelection: keep })
     forgetSchema()
     await loadSchema()
-    if (state.schema && rows) await runRows(rows, level)
+    if (state.schema && rows) await runRows(rows, level, { keepSelection: keep })
     // Edits made since are searched after it, as they would have been
     scheduleSearch()
   }

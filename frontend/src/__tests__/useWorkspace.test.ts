@@ -212,6 +212,66 @@ describe('useWorkspace', () => {
       expect(workspace.addSearch().label).toBe('Search 3')
     })
 
+    describe('selections', () => {
+      const hit = (region: number) => ({
+        score: 1,
+        fields: {
+          record: 'recA', region, start: 0, end: 1000, length: 1000,
+          product: ['NRPS'], product_category: ['NRPS'], output_file: 'recA.json'
+        }
+      })
+
+      // A workspace whose search ran on the given index, with two hits selected, saved and reloaded
+      async function reloaded(index: string) {
+        const storage = memoryStorage()
+        const before = setup(storage).workspace
+        await before.openIndex(index)
+        const [first] = before.searches.value
+        first.search.state.selectedHits = [hit(2), hit(1)]
+        await flushPromises()
+        expect(storage.saved()).toMatchObject({ index, searches: [{ selectedHits: [hit(2), hit(1)] }] })
+        return setup(memoryStorage({ [WORKSPACE_STORAGE_KEY]: JSON.stringify(storage.saved()) })).workspace
+      }
+
+      it('come back, and stay when the index they were made on opens', async () => {
+        const workspace = await reloaded('/data/index')
+        const [restored] = workspace.searches.value
+        expect(restored.search.state.selectedHits).toEqual([hit(2), hit(1)])
+
+        const opening = workspace.openIndex('/data/index')
+        // Kept from the start, so the viewer can show them while the search runs again
+        expect(restored.search.state.selectedHits).toEqual([hit(2), hit(1)])
+        await opening
+        expect(restored.search.state.response).not.toBeNull()
+        expect(restored.search.state.selectedHits).toEqual([hit(2), hit(1)])
+
+        // A new search starts without them, as always
+        await restored.search.search()
+        expect(restored.search.state.selectedHits).toEqual([])
+      })
+
+      it('are dropped when another index opens', async () => {
+        const workspace = await reloaded('/data/index')
+        const [restored] = workspace.searches.value
+        const opening = workspace.openIndex('/data/other')
+        expect(restored.search.state.selectedHits).toEqual([])
+        await opening
+        expect(restored.search.state.selectedHits).toEqual([])
+      })
+
+      it('are only restored for a search that ran', () => {
+        const { workspace } = setup(memoryStorage({
+          [WORKSPACE_STORAGE_KEY]: JSON.stringify({
+            version: 1,
+            focus: 'viewer',
+            index: '',
+            searches: [{ id: 'search-1', label: 'Search 1', rows: [], searchedRows: null, selectedHits: [hit(1)] }]
+          })
+        }))
+        expect(workspace.searches.value[0].search.state.selectedHits).toEqual([])
+      })
+    })
+
     it('starts without windows when the saved value cannot be used', () => {
       for (const value of ['not json', '{"version":2,"searches":[]}', '{"version":1,"searches":[{"id":"x"}]}']) {
         const { workspace } = setup(memoryStorage({ [WORKSPACE_STORAGE_KEY]: value }))

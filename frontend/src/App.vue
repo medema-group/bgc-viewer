@@ -567,12 +567,12 @@ export default {
           console.warn('Failed to set database path:', err.response?.data?.error || err.message)
         }
       }
-      // The hits of the previous index are no longer selected or shown
-      workspace.searches.value.forEach(({ search }) => { search.state.selectedHits = [] })
-      if (viewerProvider.value === apiProvider || multiItems.value.some(item => item.provider === apiProvider)) {
-        applySelection()
-      }
-      await workspace.openIndex()
+      // The searches keep their selections on the index they were made on, as after a
+      // reload, and drop them on another; which is settled as soon as the index opens,
+      // so the viewer shows the kept selection, or no longer shows the dropped one
+      const opening = workspace.openIndex(indexPath || '')
+      applySelection()
+      await opening
     }
 
     const handleIndexChanged = async (indexPath) => {
