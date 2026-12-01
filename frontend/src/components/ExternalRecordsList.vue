@@ -1,5 +1,5 @@
 <template>
-  <div class="loaded-records">
+  <div class="external-records">
     <p v-if="loading" class="loading-note">Loading...</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div class="table-scroll">
@@ -65,7 +65,7 @@
             </td>
           </tr>
           <tr v-if="regions.length === 0 && !loading">
-            <td colspan="8" class="empty">The loaded records have no regions.</td>
+            <td colspan="8" class="empty">The external records have no regions.</td>
           </tr>
         </tbody>
       </table>
@@ -122,12 +122,12 @@
 import { computed } from 'vue'
 import { useRowSelection, type SelectOptions } from '@/composables/useRowSelection'
 import type { SearchLevel } from '@/services/dataProviders/types'
-import { UPLOAD_SOURCE, type LoadedRecord, type LoadedRegion } from '@/composables/useLoadedRecords'
+import { UPLOAD_SOURCE, type ExternalRecord, type ExternalRegion } from '@/composables/useExternalRecords'
 import { formatKilobases } from '@/utils/format'
 
 const props = withDefaults(defineProps<{
-  records: LoadedRecord[]
-  regions?: LoadedRegion[]
+  records: ExternalRecord[]
+  regions?: ExternalRegion[]
   level?: SearchLevel
   /** Keys of the selected record, or of the selected regions in the order they were selected. */
   selectedKeys?: string[]
@@ -142,9 +142,9 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-  (event: 'select', record: LoadedRecord): void
+  (event: 'select', record: ExternalRecord): void
   /** The new selection of regions, and whether it replaces other windows' selections. */
-  (event: 'select-regions', regions: LoadedRegion[], options: SelectOptions): void
+  (event: 'select-regions', regions: ExternalRegion[], options: SelectOptions): void
   (event: 'remove-source', source: string): void
 }>()
 
@@ -152,7 +152,7 @@ const regionRecords = computed(() => props.regions.map(region => region.record))
 
 const selectedRegions = computed(() => {
   const byKey = new Map(props.regions.map(region => [region.key, region]))
-  return props.selectedKeys.map(key => byKey.get(key)).filter((region): region is LoadedRegion => Boolean(region))
+  return props.selectedKeys.map(key => byKey.get(key)).filter((region): region is ExternalRegion => Boolean(region))
 })
 
 const {
@@ -164,7 +164,7 @@ const {
   handleCheckboxCellClick,
   shownState,
   toggleShown
-} = useRowSelection<LoadedRegion>({
+} = useRowSelection<ExternalRegion>({
   rows: () => props.regions,
   selected: () => selectedRegions.value,
   keyOf: region => region.key,
@@ -173,14 +173,14 @@ const {
 })
 
 /** Whether the row at `index` is the first of a downloaded source, which carries its remove button. */
-function startsSource(rows: LoadedRecord[], index: number) {
+function startsSource(rows: ExternalRecord[], index: number) {
   const { source } = rows[index]
   return source !== UPLOAD_SOURCE && rows.findIndex(row => row.source === source) === index
 }
 </script>
 
 <style scoped>
-.loaded-records {
+.external-records {
   border: 1px solid #dce3e8;
   border-radius: 6px;
 }

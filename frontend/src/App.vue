@@ -13,9 +13,6 @@
         >
           Index<span v-if="indexName" class="header-button-detail">{{ indexName }}</span>
         </button>
-        <button type="button" class="header-button" @click="loadDialogOpen = true">
-          Load data
-        </button>
       </div>
       <div class="header-tools">
         <div class="version-info">
@@ -30,7 +27,7 @@
       </div>
     </header>
 
-    <!-- Main flow: search windows and loaded data beside the one viewer. The focused
+    <!-- Main flow: search windows and external data beside the one viewer. The focused
          window, or the viewer, is shown at normal size. Every window has a compact card,
          the focused one's too, so the cards keep their places. -->
     <main class="main-content">
@@ -59,23 +56,23 @@
               @select-hits="(hits, options) => handleSearchSelected(item.search, hits, options)"
               @open-index="indexDialogOpen = true"
             />
-            <LoadedWindow
+            <ExternalDataWindow
               v-else
-              v-model:level="loadedLevel"
+              v-model:level="externalLevel"
               :class="view === 'normal' ? 'focused' : 'docked'"
-              :records="loadedRecords.records.value"
-              :regions="loadedRecords.regions.value"
-              :selected-keys="selectedLoadedKeys"
-              :loading="loadedRecords.loading.value"
-              :error="loadedRecords.error.value"
+              :records="externalRecords.records.value"
+              :regions="externalRecords.regions.value"
+              :selected-keys="selectedExternalKeys"
+              :loading="externalRecords.loading.value"
+              :error="externalRecords.error.value"
               :compact="view === 'card'"
               :active="view === 'card' && item.id === focusedWindowId"
               :viewing="viewingWindows.includes(item.id)"
               @expand="focusWindow(item.id)"
               @minimize="focusViewer"
               @load="loadDialogOpen = true"
-              @select="handleLoadedSelected"
-              @select-regions="handleLoadedRegionsSelected"
+              @select="handleExternalSelected"
+              @select-regions="handleExternalRegionsSelected"
               @remove-source="handleRemoveSource"
             />
           </template>
@@ -101,7 +98,7 @@
             <span v-if="viewedRegionLabel"> · {{ viewedRegionLabel }}</span>
             <span class="viewer-file"> · {{ currentRecordData.filename }}</span>
           </span>
-          <span v-else class="viewer-subject muted">Select a search result or a loaded record to view it here</span>
+          <span v-else class="viewer-subject muted">Select a search result or an external record to view it here</span>
           <button
             v-if="hasView && !viewerFocused"
             type="button"
@@ -209,7 +206,7 @@ import AppDialog from './components/AppDialog.vue'
 import IndexCreation from './components/IndexCreation.vue'
 import IndexSelection from './components/IndexSelection.vue'
 import LoadDataDialog from './components/LoadDataDialog.vue'
-import LoadedWindow from './components/LoadedWindow.vue'
+import ExternalDataWindow from './components/ExternalDataWindow.vue'
 import MultiRegionViewer from './components/MultiRegionViewer.vue'
 import RegionViewerContainer from './components/RegionViewerContainer.vue'
 import SearchWindow from './components/SearchWindow.vue'
@@ -222,8 +219,15 @@ import {
   recordSelectionFromHit,
   regionIdFromHit
 } from '@/services/searchNavigation'
-import { UPLOAD_SOURCE, multiViewItemFromLoadedRegion, useLoadedRecords } from '@/composables/useLoadedRecords'
-import { LOADED_WINDOW, VIEWER, useWorkspace } from '@/composables/useWorkspace'
+import {
+  EXTERNAL_SELECTION_STORAGE_KEY,
+  UPLOAD_SOURCE,
+  isUploadKey,
+  multiViewItemFromExternalRegion,
+  parseSavedExternalSelection,
+  useExternalRecords
+} from '@/composables/useExternalRecords'
+import { EXTERNAL_WINDOW, VIEWER, useWorkspace } from '@/composables/useWorkspace'
 
 // The viewer is remounted per provider, so a record never loads through the previous one.
 const providerKeys = new WeakMap()
@@ -240,7 +244,7 @@ export default {
     IndexCreation,
     IndexSelection,
     LoadDataDialog,
-    LoadedWindow,
+    ExternalDataWindow,
     MultiRegionViewer,
     RegionViewerContainer,
     SearchWindow
@@ -272,7 +276,7 @@ export default {
     const needsPreprocessing = ref(false)
     const indexName = computed(() => selectedIndexPath.value.split(/[\\/]/).pop() || '')
 
-    // The backend index is searched in any number of search windows; loaded files
+    // The backend index is searched in any number of search windows; external files
     // and accessions are listed beside them in a window of their own
     const apiProvider = markRaw(new BGCViewerAPIProvider())
     // The search windows are kept in the browser, so a reload brings them back
@@ -283,19 +287,48 @@ export default {
       // Without storage, the searches last as long as the page
     }
     const workspace = useWorkspace(() => apiProvider, { storage })
-    const loadedRecords = useLoadedRecords()
+    const externalRecords = useExternalRecords()
     const loadDialogOpen = ref(false)
-    // The keys of the selected loaded record, or of the selected loaded regions
-    const selectedLoadedKeys = ref([])
-    const loadedLevel = ref('region')
+    // The keys of the selected external record, or of the selected external regions
+    const selectedExternalKeys = ref([])
+    const externalLevel = ref('region')
 
-    // The windows in screen order: the searches, then the loaded data when there is any
-    const showLoaded = computed(() => Boolean(
-      loadedRecords.records.value.length || loadedRecords.loading.value || loadedRecords.error.value
-    ))
+    // The selection among the uploads is kept like the uploads themselves, which come
+    // back with the page from browser storage; it is selected again once they are back,
+    // unless something else was selected first
+    let pendingExternalSelection = null
+    try {
+      pendingExternalSelection = parseSavedExternalSelection(JSON.parse(storage?.getItem(EXTERNAL_SELECTION_STORAGE_KEY) ?? 'null'))
+    } catch (error) {
+      console.warn('Failed to restore the selection of the external records:', error)
+    }
+    if (pendingExternalSelection) externalLevel.value = pendingExternalSelection.level
+    const saveExternalSelection = () => {
+      if (!storage) return
+      try {
+        storage.setItem(EXTERNAL_SELECTION_STORAGE_KEY, JSON.stringify({
+          level: externalLevel.value,
+          keys: selectedExternalKeys.value.filter(isUploadKey)
+        }))
+      } catch (error) {
+        console.warn('Failed to save the selection of the external records:', error)
+      }
+    }
+    // Until the uploads are back, the saved selection is still to be restored
+    watch([selectedExternalKeys, externalLevel], () => { if (!pendingExternalSelection) saveExternalSelection() })
+    const dropPendingExternalSelection = () => {
+      if (!pendingExternalSelection) return null
+      const pending = pendingExternalSelection
+      pendingExternalSelection = null
+      saveExternalSelection()
+      return pending
+    }
+
+    // The windows in screen order: the searches, then the external data
+    // The external data window is always there, as it is where data is loaded from
     const windows = computed(() => [
       ...workspace.searches.value.map(search => ({ id: search.id, search })),
-      ...(showLoaded.value ? [{ id: LOADED_WINDOW, search: null }] : [])
+      { id: EXTERNAL_WINDOW, search: null }
     ])
 
     // One window, or the viewer, is shown at normal size
@@ -431,11 +464,11 @@ export default {
         const level = search.state.searchedLevel
         search.state.selectedHits.forEach(hit => entries.push({ windowId: id, level, hit }))
       })
-      const regionsByKey = new Map(loadedRecords.regions.value.map(region => [region.key, region]))
-      const recordsByKey = new Map(loadedRecords.records.value.map(record => [record.key, record]))
-      selectedLoadedKeys.value.forEach(key => {
-        if (regionsByKey.has(key)) entries.push({ windowId: LOADED_WINDOW, loadedRegion: regionsByKey.get(key) })
-        else if (recordsByKey.has(key)) entries.push({ windowId: LOADED_WINDOW, loadedRecord: recordsByKey.get(key) })
+      const regionsByKey = new Map(externalRecords.regions.value.map(region => [region.key, region]))
+      const recordsByKey = new Map(externalRecords.records.value.map(record => [record.key, record]))
+      selectedExternalKeys.value.forEach(key => {
+        if (regionsByKey.has(key)) entries.push({ windowId: EXTERNAL_WINDOW, externalRegion: regionsByKey.get(key) })
+        else if (recordsByKey.has(key)) entries.push({ windowId: EXTERNAL_WINDOW, externalRecord: recordsByKey.get(key) })
       })
       return entries
     }
@@ -445,17 +478,17 @@ export default {
         const item = multiViewItemFromHit(entry.level, entry.hit)
         return item && { ...item, provider: apiProvider }
       }
-      return entry.loadedRegion ? multiViewItemFromLoadedRegion(entry.loadedRegion) : null
+      return entry.externalRegion ? multiViewItemFromExternalRegion(entry.externalRegion) : null
     }
 
     const showEntry = (entry) => {
       if (entry.hit) {
         const { level, hit } = entry
         showRecord(apiProvider, recordSelectionFromHit(level, hit), regionIdFromHit(level, hit), protoclusterNumberFromHit(level, hit))
-      } else if (entry.loadedRegion) {
-        showRecord(entry.loadedRegion.record.provider, entry.loadedRegion.record, entry.loadedRegion.regionId)
+      } else if (entry.externalRegion) {
+        showRecord(entry.externalRegion.record.provider, entry.externalRegion.record, entry.externalRegion.regionId)
       } else {
-        showRecord(entry.loadedRecord.provider, entry.loadedRecord)
+        showRecord(entry.externalRecord.provider, entry.externalRecord)
       }
     }
 
@@ -477,15 +510,17 @@ export default {
     // cannot be compared, clears the other windows' selections; added to, it only clears
     // those that cannot be compared.
     const changeSelection = (windowId, { exclusive, comparable }, setOwn) => {
+      // Selected before the uploads are back, the saved selection among them is let go
+      dropPendingExternalSelection()
       const keepOthers = !exclusive && comparable
       workspace.searches.value.forEach(({ id, search }) => {
         if (id === windowId) return
         if (!keepOthers || !canMultiSelect(search.state.searchedLevel)) search.state.selectedHits = []
       })
-      if (windowId !== LOADED_WINDOW) {
-        const regionKeys = new Set(loadedRecords.regions.value.map(region => region.key))
-        const recordSelected = selectedLoadedKeys.value.some(key => !regionKeys.has(key))
-        if (!keepOthers || recordSelected) selectedLoadedKeys.value = []
+      if (windowId !== EXTERNAL_WINDOW) {
+        const regionKeys = new Set(externalRecords.regions.value.map(region => region.key))
+        const recordSelected = selectedExternalKeys.value.some(key => !regionKeys.has(key))
+        if (!keepOthers || recordSelected) selectedExternalKeys.value = []
       }
       setOwn()
       applySelection()
@@ -497,15 +532,15 @@ export default {
       changeSelection(searchWindow.id, { exclusive, comparable }, () => { state.selectedHits = hits })
     }
 
-    const handleLoadedSelected = (record) => {
-      changeSelection(LOADED_WINDOW, { exclusive: true, comparable: false }, () => {
-        selectedLoadedKeys.value = [record.key]
+    const handleExternalSelected = (record) => {
+      changeSelection(EXTERNAL_WINDOW, { exclusive: true, comparable: false }, () => {
+        selectedExternalKeys.value = [record.key]
       })
     }
 
-    const handleLoadedRegionsSelected = (regions, { exclusive } = { exclusive: true }) => {
-      changeSelection(LOADED_WINDOW, { exclusive, comparable: true }, () => {
-        selectedLoadedKeys.value = regions.map(region => region.key)
+    const handleExternalRegionsSelected = (regions, { exclusive } = { exclusive: true }) => {
+      changeSelection(EXTERNAL_WINDOW, { exclusive, comparable: true }, () => {
+        selectedExternalKeys.value = regions.map(region => region.key)
       })
     }
 
@@ -516,16 +551,16 @@ export default {
       if (hadSelection) applySelection()
     }
 
-    // Loaded records that are gone, or loaded anew, are no longer selected or shown
+    // External records that are gone, or loaded anew, are no longer selected or shown
     const dropViewerIfUnloaded = () => {
-      const records = loadedRecords.records.value
-      const keys = new Set([...records.map(record => record.key), ...loadedRecords.regions.value.map(region => region.key)])
+      const records = externalRecords.records.value
+      const keys = new Set([...records.map(record => record.key), ...externalRecords.regions.value.map(region => region.key)])
       const providers = new Set([apiProvider, ...records.map(record => record.provider)])
-      const kept = selectedLoadedKeys.value.filter(key => keys.has(key))
-      const stale = kept.length !== selectedLoadedKeys.value.length
+      const kept = selectedExternalKeys.value.filter(key => keys.has(key))
+      const stale = kept.length !== selectedExternalKeys.value.length
         || (viewerProvider.value && !providers.has(viewerProvider.value))
         || multiItems.value.some(item => !providers.has(item.provider))
-      selectedLoadedKeys.value = kept
+      selectedExternalKeys.value = kept
       if (stale) applySelection()
     }
 
@@ -533,22 +568,39 @@ export default {
       // Uploads restored from browser storage on startup arrive with the dialog closed;
       // they should not take the place of the search results
       const asked = loadDialogOpen.value || source !== UPLOAD_SOURCE
-      const records = await loadedRecords.setFiles(source, files)
+      const records = await externalRecords.setFiles(source, files)
       dropViewerIfUnloaded()
+      if (source === UPLOAD_SOURCE) {
+        const pending = dropPendingExternalSelection()
+        if (pending && !asked) restoreExternalSelection(pending.keys)
+      }
       if (records.length === 0) return
       // An entry fetched from a database is shown right away in the viewer;
       // uploads may still grow, so their list is brought forward
       if (source !== UPLOAD_SOURCE) {
         loadDialogOpen.value = false
-        handleLoadedSelected(records[0])
+        handleExternalSelected(records[0])
         focusViewer()
       } else if (asked) {
-        workspace.focus.value = LOADED_WINDOW
+        workspace.focus.value = EXTERNAL_WINDOW
       }
     }
 
+    // Select again what was selected among the uploads when the page was left. It was
+    // saved together with the searches' selections, so it goes with those it finds.
+    const restoreExternalSelection = (keys) => {
+      const loaded = new Set([
+        ...externalRecords.records.value.map(record => record.key),
+        ...externalRecords.regions.value.map(region => region.key)
+      ])
+      const kept = keys.filter(key => loaded.has(key))
+      if (kept.length === 0) return
+      selectedExternalKeys.value = kept
+      applySelection()
+    }
+
     const handleRemoveSource = (source) => {
-      loadedRecords.removeSource(source)
+      externalRecords.removeSource(source)
       dropViewerIfUnloaded()
       // Its accession should not load again with the page
       const url = new URL(window.location.href)
@@ -680,10 +732,10 @@ export default {
       focusViewer,
       viewsOf,
       closeSearch,
-      loadedRecords,
+      externalRecords,
       loadDialogOpen,
-      selectedLoadedKeys,
-      loadedLevel,
+      selectedExternalKeys,
+      externalLevel,
       hasRecord,
       hasMulti,
       hasView,
@@ -702,8 +754,8 @@ export default {
       initialRegionId,
       initialProtoclusterNumber,
       handleSearchSelected,
-      handleLoadedSelected,
-      handleLoadedRegionsSelected,
+      handleExternalSelected,
+      handleExternalRegionsSelected,
       handleLoaded,
       handleRemoveSource,
       handleIndexChanged,

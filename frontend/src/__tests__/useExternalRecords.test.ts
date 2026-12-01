@@ -1,8 +1,8 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 
-import LoadedRecordsList from '@/components/LoadedRecordsList.vue'
-import { UPLOAD_SOURCE, useLoadedRecords, type LoadedFile } from '@/composables/useLoadedRecords'
+import ExternalRecordsList from '@/components/ExternalRecordsList.vue'
+import { UPLOAD_SOURCE, parseSavedExternalSelection, useExternalRecords, type LoadedFile } from '@/composables/useExternalRecords'
 
 // jsdom's File lacks text(), which browsers have.
 const fileWithText = (content: string, name: string): File => {
@@ -31,9 +31,9 @@ const antismashFile = (name: string, recordIds: string[]): LoadedFile => {
   }
 }
 
-describe('useLoadedRecords', () => {
+describe('useExternalRecords', () => {
   it('keeps the provider of a file sent again, without parsing it again', async () => {
-    const loaded = useLoadedRecords()
+    const loaded = useExternalRecords()
     const first = antismashFile('first.json', ['recA'])
     const read = vi.spyOn(first.file, 'text')
 
@@ -49,7 +49,7 @@ describe('useLoadedRecords', () => {
   })
 
   it('reads a file that failed to parse again when it is sent again', async () => {
-    const loaded = useLoadedRecords()
+    const loaded = useExternalRecords()
     const file = antismashFile('broken.json', ['recA'])
     const content = await file.file.text()
     const read = vi.spyOn(file.file, 'text').mockResolvedValueOnce('{ not json')
@@ -62,7 +62,7 @@ describe('useLoadedRecords', () => {
   })
 
   it('lists the records of each source, uploads first', async () => {
-    const loaded = useLoadedRecords()
+    const loaded = useExternalRecords()
 
     await loaded.setFiles('mibig', [antismashFile('BGC0000001.1.json', ['BGC0000001'])])
     const uploads = await loaded.setFiles(UPLOAD_SOURCE, [antismashFile('mine.json', ['recA', 'recB'])])
@@ -88,7 +88,7 @@ describe('useLoadedRecords', () => {
   })
 
   it('replaces the files of one source and leaves the others', async () => {
-    const loaded = useLoadedRecords()
+    const loaded = useExternalRecords()
     await loaded.setFiles(UPLOAD_SOURCE, [antismashFile('mine.json', ['recA'])])
     await loaded.setFiles('mibig', [antismashFile('BGC0000001.1.json', ['BGC0000001'])])
 
@@ -113,7 +113,7 @@ describe('useLoadedRecords', () => {
     }
 
     it('does not bring back uploads removed meanwhile', async () => {
-      const loaded = useLoadedRecords()
+      const loaded = useExternalRecords()
       const slow = slowFile('slow.json')
 
       const pending = loaded.setFiles(UPLOAD_SOURCE, [slow.file])
@@ -126,7 +126,7 @@ describe('useLoadedRecords', () => {
     })
 
     it('does not bring back a source removed meanwhile', async () => {
-      const loaded = useLoadedRecords()
+      const loaded = useExternalRecords()
       const slow = slowFile('BGC0000001.1.json')
 
       const pending = loaded.setFiles('mibig', [slow.file])
@@ -138,7 +138,7 @@ describe('useLoadedRecords', () => {
     })
 
     it('neither replaces a newer selection nor reports its own error', async () => {
-      const loaded = useLoadedRecords()
+      const loaded = useExternalRecords()
       const slow = slowFile('slow.json')
 
       const pending = loaded.setFiles(UPLOAD_SOURCE, [slow.file])
@@ -152,7 +152,7 @@ describe('useLoadedRecords', () => {
     })
 
     it('leaves other sources alone', async () => {
-      const loaded = useLoadedRecords()
+      const loaded = useExternalRecords()
       const slow = slowFile('mine.json')
 
       const pending = loaded.setFiles(UPLOAD_SOURCE, [slow.file])
@@ -165,7 +165,7 @@ describe('useLoadedRecords', () => {
   })
 
   it('reports files it cannot read', async () => {
-    const loaded = useLoadedRecords()
+    const loaded = useExternalRecords()
     const broken = { name: 'broken.json', type: 'json', file: fileWithText('{', 'broken.json') }
 
     expect(await loaded.setFiles(UPLOAD_SOURCE, [broken])).toEqual([])
@@ -174,14 +174,14 @@ describe('useLoadedRecords', () => {
   })
 })
 
-describe('LoadedRecordsList', () => {
+describe('ExternalRecordsList', () => {
   it('selects records and removes a downloaded source once', async () => {
-    const loaded = useLoadedRecords()
+    const loaded = useExternalRecords()
     await loaded.setFiles(UPLOAD_SOURCE, [antismashFile('mine.json', ['recA'])])
     await loaded.setFiles('mibig', [antismashFile('BGC.json', ['BGC0000001', 'BGC0000002'])])
     const records = loaded.records.value
 
-    const wrapper = mount(LoadedRecordsList, { props: { records, selectedKeys: [records[1].key] } })
+    const wrapper = mount(ExternalRecordsList, { props: { records, selectedKeys: [records[1].key] } })
 
     expect(wrapper.findAll('tbody tr')[1].classes()).toContain('selected')
     expect(wrapper.findAll('tbody tr')[0].findAll('td').map(td => td.text()).slice(0, 4)).toEqual([
@@ -201,11 +201,11 @@ describe('LoadedRecordsList', () => {
   })
 
   it('lists regions with their record when asked for the region level', async () => {
-    const loaded = useLoadedRecords()
+    const loaded = useExternalRecords()
     await loaded.setFiles('mibig', [antismashFile('BGC.json', ['BGC0000001', 'BGC0000002'])])
     const regions = loaded.regions.value
 
-    const wrapper = mount(LoadedRecordsList, {
+    const wrapper = mount(ExternalRecordsList, {
       props: { records: loaded.records.value, regions, level: 'region', selectedKeys: [regions[1].key] }
     })
 
@@ -222,5 +222,21 @@ describe('LoadedRecordsList', () => {
 
     await wrapper.findAll('tbody tr')[1].trigger('click')
     expect(wrapper.emitted('select-regions')).toEqual([[[regions[1]], { exclusive: true }]])
+  })
+})
+
+describe('parseSavedExternalSelection', () => {
+  it('keeps the level and the keys of uploads', () => {
+    expect(parseSavedExternalSelection({
+      level: 'record',
+      keys: ['upload/a.json:rec', 'mibig/BGC0000001', 'upload/a.json:rec#r1c1', 3]
+    })).toEqual({ level: 'record', keys: ['upload/a.json:rec', 'upload/a.json:rec#r1c1'] })
+  })
+
+  it('lists regions unless records were listed, and is null for what is not a selection', () => {
+    expect(parseSavedExternalSelection({ level: 'other', keys: [] })).toEqual({ level: 'region', keys: [] })
+    expect(parseSavedExternalSelection(null)).toBeNull()
+    expect(parseSavedExternalSelection({ level: 'region' })).toBeNull()
+    expect(parseSavedExternalSelection('upload/a')).toBeNull()
   })
 })

@@ -1,25 +1,30 @@
 <template>
   <MiniWindow
-    label="Loaded data"
+    label="External data"
     :compact="compact"
     :viewing="viewing"
     :active="active"
     @expand="emit('expand')"
     @minimize="emit('minimize')"
   >
-    <template #summary>{{ sources || (loading ? 'Loading...' : 'Nothing loaded') }}</template>
-    <template #count>{{ error ? 'Loading failed' : compactCount }}</template>
+    <template #summary>{{ sources || (loading ? 'Loading...' : 'Nothing loaded yet') }}</template>
+    <template #count>{{ error ? 'Loading failed' : empty ? 'Files, antiSMASH DB or MIBiG' : compactCount }}</template>
 
     <template #actions>
       <button type="button" class="text-button" @click="emit('load')">Load data...</button>
     </template>
 
-    <div class="loaded-body">
-      <div class="results-bar">
+    <div class="external-body">
+      <div v-if="!empty" class="results-bar">
         <h3>{{ count }}</h3>
         <LevelToggle :model-value="level" :levels="['region', 'record']" @update:model-value="emit('update:level', $event)" />
       </div>
-      <LoadedRecordsList
+      <p v-if="empty" class="empty-note">
+        Load records from your own files, or fetch them from antiSMASH DB or MIBiG, to view
+        and compare them beside the search results.
+      </p>
+      <ExternalRecordsList
+        v-else
         :records="records"
         :regions="regions"
         :level="level"
@@ -35,22 +40,22 @@
 </template>
 
 <script setup lang="ts">
-// The window of the records loaded beside the index, from files or external
+// The window of the external records, loaded beside the index, from files or external
 // databases, listed by region or by record. Only the index holds protoclusters.
 // Compact, it shows where the records came from and how many there are.
 import { computed } from 'vue'
 import LevelToggle from './LevelToggle.vue'
-import LoadedRecordsList from './LoadedRecordsList.vue'
+import ExternalRecordsList from './ExternalRecordsList.vue'
 import MiniWindow from './MiniWindow.vue'
-import type { LoadedRecord, LoadedRegion } from '@/composables/useLoadedRecords'
+import type { ExternalRecord, ExternalRegion } from '@/composables/useExternalRecords'
 import type { SelectOptions } from '@/composables/useRowSelection'
 
-export type LoadedLevel = 'region' | 'record'
+export type ExternalLevel = 'region' | 'record'
 
 const props = withDefaults(defineProps<{
-  records: LoadedRecord[]
-  regions?: LoadedRegion[]
-  level?: LoadedLevel
+  records: ExternalRecord[]
+  regions?: ExternalRegion[]
+  level?: ExternalLevel
   /** Keys of the selected record, or of the selected regions in the order they were selected. */
   selectedKeys?: string[]
   loading?: boolean
@@ -75,9 +80,9 @@ const emit = defineEmits<{
   (event: 'expand'): void
   (event: 'minimize'): void
   (event: 'load'): void
-  (event: 'update:level', level: LoadedLevel): void
-  (event: 'select', record: LoadedRecord): void
-  (event: 'select-regions', regions: LoadedRegion[], options: SelectOptions): void
+  (event: 'update:level', level: ExternalLevel): void
+  (event: 'select', record: ExternalRecord): void
+  (event: 'select-regions', regions: ExternalRegion[], options: SelectOptions): void
   (event: 'remove-source', source: string): void
 }>()
 
@@ -94,6 +99,8 @@ const compactCount = computed(() => {
   if (records > 0) return `${count.value} · ${plural(records, 'record')} selected`
   return count.value
 })
+
+const empty = computed(() => props.records.length === 0 && !props.loading && !props.error)
 
 const sources = computed(() => [...new Set(props.records.map(record => record.sourceLabel))].join(', '))
 </script>
@@ -120,7 +127,7 @@ const sources = computed(() => [...new Set(props.records.map(record => record.so
   outline-offset: 1px;
 }
 
-.loaded-body {
+.external-body {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -128,8 +135,14 @@ const sources = computed(() => [...new Set(props.records.map(record => record.so
 }
 
 /* The window body scrolls, so the list needs no scroll box of its own */
-.loaded-body :deep(.table-scroll) {
+.external-body :deep(.table-scroll) {
   max-height: none;
+}
+
+.empty-note {
+  margin: 0;
+  color: #5b6b76;
+  font-size: 13px;
 }
 
 .results-bar {

@@ -33,7 +33,7 @@ import { ref } from 'vue'
 import AccessionLoader from './AccessionLoader.vue'
 import AppDialog from './AppDialog.vue'
 import FileUpload from './FileUpload.vue'
-import { UPLOAD_SOURCE, sourceLabel, type LoadedFile } from '@/composables/useLoadedRecords'
+import { UPLOAD_SOURCE, sourceLabel, type LoadedFile } from '@/composables/useExternalRecords'
 import { EXTERNAL_SOURCES } from '@/services/externalSources'
 
 withDefaults(defineProps<{

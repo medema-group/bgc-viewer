@@ -1,4 +1,4 @@
-// Records loaded beside the backend index: uploaded files and entries fetched from
+// External records, loaded beside the backend index: uploaded files and entries fetched from
 // antiSMASH DB or MIBiG. Each source keeps its own files, so loading from one
 // source leaves the records of the others in place.
 import { computed, markRaw, ref } from 'vue'
@@ -17,7 +17,7 @@ export interface LoadedFile {
   file: File
 }
 
-export interface LoadedRecord {
+export interface ExternalRecord {
   /** Unique across sources, for list keys. */
   key: string
   source: string
@@ -32,11 +32,11 @@ export interface LoadedRecord {
   provider: DataProvider
 }
 
-/** A region of a loaded record, for the region-level list. */
-export interface LoadedRegion {
+/** A region of an external record, for the region-level list. */
+export interface ExternalRegion {
   /** Unique across sources, for list keys. */
   key: string
-  record: LoadedRecord
+  record: ExternalRecord
   regionId: string
   regionNumber: number
   /** The extent in the record, 0-based and end exclusive, if known. */
@@ -44,6 +44,32 @@ export interface LoadedRegion {
   end: number | null
   length: number | null
   product: string[]
+}
+
+/** Where the selection among the external records is saved. */
+export const EXTERNAL_SELECTION_STORAGE_KEY = 'bgc-viewer-external-selection'
+
+/**
+ * The selection among the external records as saved: the level they were listed at, and
+ * the keys of the selected records or regions. Only uploads come back with the page, from
+ * browser storage, so only their keys are saved.
+ */
+export interface SavedExternalSelection {
+  level: 'region' | 'record'
+  keys: string[]
+}
+
+/** Whether a record or region key is that of an uploaded file. */
+export const isUploadKey = (key: string) => key.startsWith(`${UPLOAD_SOURCE}/`)
+
+/** The saved selection that can be restored, or null when the saved value is not one. */
+export function parseSavedExternalSelection(value: unknown): SavedExternalSelection | null {
+  const saved = value as Partial<SavedExternalSelection> | null
+  if (!saved || typeof saved !== 'object' || !Array.isArray(saved.keys)) return null
+  return {
+    level: saved.level === 'record' ? 'record' : 'region',
+    keys: saved.keys.filter((key): key is string => typeof key === 'string' && isUploadKey(key))
+  }
 }
 
 export function sourceLabel(source: string): string {
@@ -61,7 +87,7 @@ async function providerFor(file: LoadedFile): Promise<DataProvider | null> {
   return markRaw(provider)
 }
 
-async function recordsOf(source: string, provider: DataProvider): Promise<LoadedRecord[]> {
+async function recordsOf(source: string, provider: DataProvider): Promise<ExternalRecord[]> {
   const { records } = await provider.searchRecords('', 1, Number.MAX_SAFE_INTEGER)
   return Promise.all(records.map(async record => {
     const entryId = record.entryId ?? record.recordId
@@ -81,7 +107,7 @@ async function recordsOf(source: string, provider: DataProvider): Promise<Loaded
   }))
 }
 
-function regionsOf(record: LoadedRecord): LoadedRegion[] {
+function regionsOf(record: ExternalRecord): ExternalRegion[] {
   return record.regions.map(region => ({
     key: `${record.key}#${region.id}`,
     record,
@@ -94,8 +120,8 @@ function regionsOf(record: LoadedRecord): LoadedRegion[] {
   }))
 }
 
-/** The item a loaded region is compared as, with its record's provider; null without an extent. */
-export function multiViewItemFromLoadedRegion(region: LoadedRegion): MultiViewItem | null {
+/** The item an external region is compared as, with its record's provider; null without an extent. */
+export function multiViewItemFromExternalRegion(region: ExternalRegion): MultiViewItem | null {
   if (region.start == null || region.end == null) return null
   const { record } = region
   return {
@@ -112,13 +138,13 @@ export function multiViewItemFromLoadedRegion(region: LoadedRegion): MultiViewIt
   }
 }
 
-export function useLoadedRecords() {
-  const bySource = ref<Record<string, LoadedRecord[]>>({})
+export function useExternalRecords() {
+  const bySource = ref<Record<string, ExternalRecord[]>>({})
   const loading = ref(0)
   const error = ref<string | null>(null)
   // The loaders send their whole file list on every change, so a file seen before
   // keeps its provider: it is not parsed again, and a viewer showing one of its
-  // records, which tells loaded records apart by provider, stays open.
+  // records, which tells external records apart by provider, stays open.
   const providers = new WeakMap<File, Promise<DataProvider | null>>()
   // Bumped by every change to a source, so a load that a newer one or a removal
   // overtook while it was parsing leaves the source as that change left it
@@ -140,26 +166,26 @@ export function useLoadedRecords() {
     return provider
   }
 
-  /** Every loaded record, uploads first, then the external sources in load order. */
+  /** Every external record, uploads first, then the external sources in load order. */
   const records = computed(() => {
     const { [UPLOAD_SOURCE]: uploads = [], ...external } = bySource.value
     return [...uploads, ...Object.values(external).flat()]
   })
 
-  /** The regions of every loaded record, in record order. */
+  /** The regions of every external record, in record order. */
   const regions = computed(() => records.value.flatMap(regionsOf))
 
   /**
    * Replace the files of one source and return its records; none when a newer
    * change to the source came first, as its result is then dropped.
    */
-  async function setFiles(source: string, files: LoadedFile[]): Promise<LoadedRecord[]> {
+  async function setFiles(source: string, files: LoadedFile[]): Promise<ExternalRecord[]> {
     const generation = nextGeneration(source)
     const current = () => generations.get(source) === generation
     loading.value += 1
     error.value = null
     try {
-      const loaded: LoadedRecord[] = []
+      const loaded: ExternalRecord[] = []
       for (const file of files) {
         const provider = await cachedProviderFor(file)
         if (provider) loaded.push(...await recordsOf(source, provider))
@@ -194,4 +220,4 @@ export function useLoadedRecords() {
   }
 }
 
-export type LoadedRecords = ReturnType<typeof useLoadedRecords>
+export type ExternalRecords = ReturnType<typeof useExternalRecords>

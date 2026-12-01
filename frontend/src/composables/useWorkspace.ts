@@ -1,4 +1,4 @@
-// The windows of the main view: any number of search windows, the loaded data
+// The windows of the main view: any number of search windows, the external data
 // window, and the one viewer. One of them has the focus and is shown at normal
 // size; the others are compact, so they all fit on the screen together.
 //
@@ -13,8 +13,8 @@ import type { SearchHit } from '@/services/searchNavigation'
 import { cloneRows, useAdvancedSearch, type AdvancedSearch } from '@/composables/useAdvancedSearch'
 import type { FilterRow } from '@/services/filterRows'
 
-/** Id of the loaded data window. */
-export const LOADED_WINDOW = 'loaded'
+/** Id of the external data window. */
+export const EXTERNAL_WINDOW = 'external'
 /** Id of the viewer, which can have the focus like a window. */
 export const VIEWER = 'viewer'
 

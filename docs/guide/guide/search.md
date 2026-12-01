@@ -70,7 +70,7 @@ what they list; **Regions** is selected when an index opens.
 
 The counter below the table counts matching protoclusters at the protocluster
 level and matching regions otherwise, records included. The toggle also applies to the
-**Loaded data** tab, which lists the regions or records of loaded files; it
+**External data** window, which lists the regions or records of loaded files; it
 lists regions at the protocluster level too.
 
 Click a column heading to sort by it, again to reverse the order, and a third
