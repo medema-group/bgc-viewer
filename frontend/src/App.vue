@@ -74,7 +74,6 @@
               @load="loadDialogOpen = true"
               @select="handleExternalSelected"
               @select-parts="handleExternalPartsSelected"
-              @remove-source="handleRemoveSource"
             />
           </template>
         </template>
@@ -222,8 +221,6 @@ import {
 } from '@/services/searchNavigation'
 import {
   EXTERNAL_SELECTION_STORAGE_KEY,
-  UPLOAD_SOURCE,
-  isUploadKey,
   multiViewItemFromExternalPart,
   parseSavedExternalSelection,
   protoclusterNumberOf,
@@ -260,13 +257,18 @@ export default {
     const isPublicMode = ref(true) // Default to true for safety
 
     // Accessions in the URL (e.g. ?antismash_db=GCF_000725555.1 or ?mibig=BGC0002204.3)
-    // are loaded on startup
-    const urlParams = new URLSearchParams(window.location.search)
+    // are added to the external data on startup, and selected. They are taken out of the
+    // URL, as the entries stay without them, and the URL does not follow what is loaded.
+    const pageUrl = new URL(window.location.href)
     const urlAccessions = Object.fromEntries(
       Object.entries(EXTERNAL_SOURCES)
-        .map(([id, source]) => [id, urlParams.get(source.urlParam) || ''])
-        .filter(([, accession]) => accession)
+        .map(([id, source]) => [id, pageUrl.searchParams.getAll(source.urlParam).map(value => value.trim()).filter(Boolean)])
+        .filter(([, accessions]) => accessions.length)
     )
+    if (Object.values(EXTERNAL_SOURCES).some(source => pageUrl.searchParams.has(source.urlParam))) {
+      Object.values(EXTERNAL_SOURCES).forEach(source => pageUrl.searchParams.delete(source.urlParam))
+      window.history.replaceState(window.history.state, '', pageUrl)
+    }
 
     // Index selection and creation, in the index dialog
     const indexDialogOpen = ref(false)
@@ -297,9 +299,9 @@ export default {
     // The regions and protoclusters of the external records, which can be compared
     const externalParts = computed(() => [...externalRecords.regions.value, ...externalRecords.protoclusters.value])
 
-    // The selection among the uploads is kept like the uploads themselves, which come
-    // back with the page from browser storage; it is selected again once they are back,
-    // unless something else was selected first
+    // The selection among the external records is kept like their files, which come back
+    // with the page from browser storage, a source at a time. What was selected is selected
+    // again as its source comes back, until something else is selected.
     let pendingExternalSelection = null
     try {
       pendingExternalSelection = parseSavedExternalSelection(JSON.parse(storage?.getItem(EXTERNAL_SELECTION_STORAGE_KEY) ?? 'null'))
@@ -312,20 +314,18 @@ export default {
       try {
         storage.setItem(EXTERNAL_SELECTION_STORAGE_KEY, JSON.stringify({
           level: externalLevel.value,
-          keys: selectedExternalKeys.value.filter(isUploadKey)
+          keys: pendingExternalSelection?.keys ?? selectedExternalKeys.value
         }))
       } catch (error) {
         console.warn('Failed to save the selection of the external records:', error)
       }
     }
-    // Until the uploads are back, the saved selection is still to be restored
-    watch([selectedExternalKeys, externalLevel], () => { if (!pendingExternalSelection) saveExternalSelection() })
+    // Until every source is back, the saved selection is still to be restored
+    watch([selectedExternalKeys, externalLevel], saveExternalSelection)
     const dropPendingExternalSelection = () => {
-      if (!pendingExternalSelection) return null
-      const pending = pendingExternalSelection
+      if (!pendingExternalSelection) return
       pendingExternalSelection = null
       saveExternalSelection()
-      return pending
     }
 
     // The windows in screen order: the searches, then the external data
@@ -569,51 +569,40 @@ export default {
       if (stale) applySelection()
     }
 
-    const handleLoaded = async (source, files) => {
-      // Uploads restored from browser storage on startup arrive with the dialog closed;
-      // they should not take the place of the search results
-      const asked = loadDialogOpen.value || source !== UPLOAD_SOURCE
+    // All files of a source, as one was added or removed, or as they came back from browser
+    // storage on startup. An entry added from a database or the URL comes with the name of
+    // its file to select, and is shown right away.
+    const handleLoaded = async (source, files, { select } = {}) => {
+      // Those that come back on startup arrive with the dialog closed; they should not
+      // take the place of the search results
+      const asked = loadDialogOpen.value
       const records = await externalRecords.setFiles(source, files)
       dropViewerIfUnloaded()
-      if (source === UPLOAD_SOURCE) {
-        const pending = dropPendingExternalSelection()
-        if (pending && !asked) restoreExternalSelection(pending.keys)
+      if (select) {
+        const record = records.find(record => record.filename === select)
+        if (record) {
+          handleExternalSelected(record)
+          focusViewer()
+        }
+        return
       }
-      if (records.length === 0) return
-      // An entry fetched from a database is shown right away in the viewer;
-      // uploads may still grow, so their list is brought forward
-      if (source !== UPLOAD_SOURCE) {
-        loadDialogOpen.value = false
-        handleExternalSelected(records[0])
-        focusViewer()
-      } else if (asked) {
-        workspace.focus.value = EXTERNAL_WINDOW
-      }
+      restoreExternalSelection()
+      if (asked && records.length > 0) workspace.focus.value = EXTERNAL_WINDOW
     }
 
-    // Select again what was selected among the uploads when the page was left. It was
-    // saved together with the searches' selections, so it goes with those it finds.
-    const restoreExternalSelection = (keys) => {
+    // Select again what was selected among the external records when the page was left,
+    // of the sources that are back. It was saved together with the searches' selections,
+    // so it goes with those it finds.
+    const restoreExternalSelection = () => {
+      if (!pendingExternalSelection) return
       const loaded = new Set([
         ...externalRecords.records.value.map(record => record.key),
         ...externalParts.value.map(part => part.key)
       ])
-      const kept = keys.filter(key => loaded.has(key))
-      if (kept.length === 0) return
+      const kept = pendingExternalSelection.keys.filter(key => loaded.has(key))
+      if (kept.length === 0 || kept.join('\n') === selectedExternalKeys.value.join('\n')) return
       selectedExternalKeys.value = kept
       applySelection()
-    }
-
-    const handleRemoveSource = (source) => {
-      externalRecords.removeSource(source)
-      dropViewerIfUnloaded()
-      // Its accession should not load again with the page
-      const url = new URL(window.location.href)
-      const param = EXTERNAL_SOURCES[source]?.urlParam
-      if (param && url.searchParams.has(param)) {
-        url.searchParams.delete(param)
-        window.history.replaceState(null, '', url)
-      }
     }
 
     const openIndex = async (indexPath) => {
@@ -762,7 +751,6 @@ export default {
       handleExternalSelected,
       handleExternalPartsSelected,
       handleLoaded,
-      handleRemoveSource,
       handleIndexChanged,
       handleCreateIndexForFolder,
       handleFolderForIndexingChanged,

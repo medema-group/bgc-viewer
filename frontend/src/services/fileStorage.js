@@ -1,11 +1,17 @@
 /**
- * Utility for persisting uploaded files in IndexedDB
- * Allows reloading files after page refresh
+ * Keeps the files of the external data in IndexedDB, so they load again after a page
+ * refresh: uploaded files, and entries fetched from antiSMASH DB or MIBiG. Each source
+ * keeps its own files; files stored before sources were told apart are uploads.
  */
 
 const DB_NAME = 'bgc-viewer-files'
-const DB_VERSION = 1
+// Version 2 tells the files of each source apart
+const DB_VERSION = 2
 const STORE_NAME = 'uploaded-files'
+const SOURCE_INDEX = 'source'
+
+/** The source of files stored before sources were told apart. */
+const DEFAULT_SOURCE = 'upload'
 
 class FileStorageService {
   constructor() {
@@ -27,52 +33,57 @@ class FileStorageService {
 
       request.onupgradeneeded = (event) => {
         const db = event.target.result
-        
-        // Create object store if it doesn't exist
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          const store = db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true })
+        const store = db.objectStoreNames.contains(STORE_NAME)
+          ? event.target.transaction.objectStore(STORE_NAME)
+          : db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true })
+        if (!store.indexNames.contains('timestamp')) {
           store.createIndex('timestamp', 'timestamp', { unique: false })
+        }
+        if (!store.indexNames.contains(SOURCE_INDEX)) {
+          store.createIndex(SOURCE_INDEX, 'source', { unique: false })
+          // The files stored before are uploads
+          const cursorRequest = store.openCursor()
+          cursorRequest.onsuccess = () => {
+            const cursor = cursorRequest.result
+            if (!cursor) return
+            if (!cursor.value.source) cursor.update({ ...cursor.value, source: DEFAULT_SOURCE })
+            cursor.continue()
+          }
         }
       }
     })
   }
 
   /**
-   * Save files to IndexedDB
-   * @param {Array} files - Array of file info objects with File objects
+   * Replace the stored files of one source.
+   * @param {Array} files - file info objects ({ name, type, file, recordCount? })
+   * @param {string} source - the source they belong to
    */
-  async saveFiles(files) {
+  async saveFiles(files, source = DEFAULT_SOURCE) {
     if (!this.db) await this.init()
 
-    // Clear existing files first
-    await this.clearFiles()
-
-    // Read all files as ArrayBuffer FIRST (before starting transaction)
-    // This prevents transaction from finishing during async operations
+    // Read all files before the transaction starts, as it ends when it waits on anything else
     const fileRecords = await Promise.all(
-      files.map(async (fileInfo) => {
-        const arrayBuffer = await fileInfo.file.arrayBuffer()
-        return {
-          name: fileInfo.name,
-          size: fileInfo.file.size,
-          type: fileInfo.file.type,
-          lastModified: fileInfo.file.lastModified,
-          recordCount: fileInfo.recordCount,
-          fileType: fileInfo.type,
-          // Don't store parsed data - it can contain non-cloneable objects
-          // We'll re-parse from arrayBuffer when loading
-          arrayBuffer: arrayBuffer,
-          timestamp: Date.now()
-        }
-      })
+      files.map(async (fileInfo) => ({
+        source,
+        name: fileInfo.name,
+        size: fileInfo.file.size,
+        type: fileInfo.file.type,
+        lastModified: fileInfo.file.lastModified,
+        recordCount: fileInfo.recordCount,
+        fileType: fileInfo.type,
+        arrayBuffer: await fileInfo.file.arrayBuffer(),
+        timestamp: Date.now()
+      }))
     )
 
-    // Now start transaction and add all records synchronously
+    // One transaction, so saves of different sources can't interleave
     const transaction = this.db.transaction([STORE_NAME], 'readwrite')
     const store = transaction.objectStore(STORE_NAME)
-
-    for (const record of fileRecords) {
-      store.add(record)
+    const keysRequest = store.index(SOURCE_INDEX).getAllKeys(source)
+    keysRequest.onsuccess = () => {
+      keysRequest.result.forEach(key => store.delete(key))
+      fileRecords.forEach(record => store.add(record))
     }
 
     return new Promise((resolve, reject) => {
@@ -82,82 +93,50 @@ class FileStorageService {
   }
 
   /**
-   * Load files from IndexedDB
-   * @returns {Array} Array of reconstructed File objects with metadata
+   * Load the stored files of one source, in the order they were saved.
+   * @returns {Array} file info objects with reconstructed File objects
    */
-  async loadFiles() {
+  async loadFiles(source = DEFAULT_SOURCE) {
     if (!this.db) await this.init()
 
     const transaction = this.db.transaction([STORE_NAME], 'readonly')
-    const store = transaction.objectStore(STORE_NAME)
-    const request = store.getAll()
+    const request = transaction.objectStore(STORE_NAME).index(SOURCE_INDEX).getAll(source)
 
     return new Promise((resolve, reject) => {
       request.onsuccess = () => {
-        const records = request.result
-        
-        // Reconstruct File objects from stored data
-        const files = records.map((record, index) => {
-          // Create a new File object from the stored ArrayBuffer
-          const blob = new Blob([record.arrayBuffer], { type: record.type })
-          const file = new File([blob], record.name, {
+        // In the order they were added
+        const records = request.result.sort((a, b) => a.id - b.id)
+        resolve(records.map((record, index) => ({
+          id: index + 1,
+          name: record.name,
+          size: this.formatFileSize(record.size),
+          recordCount: record.recordCount,
+          file: new File([record.arrayBuffer], record.name, {
             type: record.type,
             lastModified: record.lastModified
-          })
-
-          // Re-parse JSON data if it's a JSON file
-          let data = null
-          if (record.fileType === 'json') {
-            try {
-              const text = new TextDecoder().decode(record.arrayBuffer)
-              data = JSON.parse(text)
-            } catch (err) {
-              console.error(`Failed to re-parse ${record.name}:`, err)
-            }
-          }
-
-          return {
-            id: index + 1,
-            name: record.name,
-            size: this.formatFileSize(record.size),
-            recordCount: record.recordCount,
-            file: file,
-            data: data,
-            type: record.fileType
-          }
-        })
-
-        resolve(files)
+          }),
+          type: record.fileType
+        })))
       }
       request.onerror = () => reject(request.error)
     })
   }
 
   /**
-   * Clear all stored files
+   * Remove the stored files of one source.
    */
-  async clearFiles() {
-    if (!this.db) await this.init()
-
-    const transaction = this.db.transaction([STORE_NAME], 'readwrite')
-    const store = transaction.objectStore(STORE_NAME)
-    const request = store.clear()
-
-    return new Promise((resolve, reject) => {
-      request.onsuccess = () => resolve()
-      request.onerror = () => reject(request.error)
-    })
+  async clearFiles(source = DEFAULT_SOURCE) {
+    return this.saveFiles([], source)
   }
 
   /**
-   * Check if there are stored files
+   * Whether one source has stored files.
    */
-  async hasStoredFiles() {
+  async hasStoredFiles(source = DEFAULT_SOURCE) {
     if (!this.db) await this.init()
 
     const transaction = this.db.transaction([STORE_NAME], 'readonly')
-    const store = transaction.objectStore(STORE_NAME)
-    const request = store.count()
+    const request = transaction.objectStore(STORE_NAME).index(SOURCE_INDEX).count(source)
 
     return new Promise((resolve, reject) => {
       request.onsuccess = () => resolve(request.result > 0)

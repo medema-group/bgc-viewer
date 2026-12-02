@@ -83,16 +83,13 @@ export const EXTERNAL_SELECTION_STORAGE_KEY = 'bgc-viewer-external-selection'
 
 /**
  * The selection among the external records as saved: the level they were listed at, and
- * the keys of the selected records, regions or protoclusters. Only uploads come back with the page, from
- * browser storage, so only their keys are saved.
+ * the keys of the selected records, regions or protoclusters. The files of every source
+ * come back with the page from browser storage, and with them what was selected.
  */
 export interface SavedExternalSelection {
   level: ExternalLevel
   keys: string[]
 }
-
-/** Whether a record, region or protocluster key is that of an uploaded file. */
-export const isUploadKey = (key: string) => key.startsWith(`${UPLOAD_SOURCE}/`)
 
 /** The saved selection that can be restored, or null when the saved value is not one. */
 export function parseSavedExternalSelection(value: unknown): SavedExternalSelection | null {
@@ -100,7 +97,7 @@ export function parseSavedExternalSelection(value: unknown): SavedExternalSelect
   if (!saved || typeof saved !== 'object' || !Array.isArray(saved.keys)) return null
   return {
     level: EXTERNAL_LEVELS.includes(saved.level as ExternalLevel) ? saved.level as ExternalLevel : 'region',
-    keys: saved.keys.filter((key): key is string => typeof key === 'string' && isUploadKey(key))
+    keys: saved.keys.filter((key): key is string => typeof key === 'string')
   }
 }
 

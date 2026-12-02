@@ -34,7 +34,6 @@
         :error="error"
         @select="emit('select', $event)"
         @select-parts="(parts, options) => emit('select-parts', parts, options)"
-        @remove-source="emit('remove-source', $event)"
       />
     </div>
   </MiniWindow>
@@ -90,7 +89,6 @@ const emit = defineEmits<{
   (event: 'update:level', level: ExternalLevel): void
   (event: 'select', record: ExternalRecord): void
   (event: 'select-parts', parts: ExternalPart[], options: SelectOptions): void
-  (event: 'remove-source', source: string): void
 }>()
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`

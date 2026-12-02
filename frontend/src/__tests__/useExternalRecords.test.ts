@@ -182,7 +182,7 @@ describe('useExternalRecords', () => {
 })
 
 describe('ExternalRecordsList', () => {
-  it('selects records and removes a downloaded source once', async () => {
+  it('lists records, to select one', async () => {
     const loaded = useExternalRecords()
     await loaded.setFiles(UPLOAD_SOURCE, [antismashFile('mine.json', ['recA'])])
     await loaded.setFiles('mibig', [antismashFile('BGC.json', ['BGC0000001', 'BGC0000002'])])
@@ -197,14 +197,11 @@ describe('ExternalRecordsList', () => {
       'mine.json',
       'recA description'
     ])
-    // Uploads are removed in the load dialog; a downloaded source has one remove button
-    expect(wrapper.findAll('td.remove button')).toHaveLength(1)
+    // Files and entries are removed in the load dialog, where they were added
+    expect(wrapper.find('td.remove').exists()).toBe(false)
 
     await wrapper.findAll('tbody tr')[2].trigger('click')
-    await wrapper.get('[aria-label="Remove MIBiG records"]').trigger('click')
-
     expect(wrapper.emitted('select')).toEqual([[records[2]]])
-    expect(wrapper.emitted('remove-source')).toEqual([['mibig']])
   })
 
   it('lists regions with their record when asked for the region level', async () => {
@@ -225,7 +222,6 @@ describe('ExternalRecordsList', () => {
       'MIBiG',
       'BGC.json'
     ])
-    expect(wrapper.findAll('td.remove button')).toHaveLength(1)
 
     await wrapper.findAll('tbody tr')[1].trigger('click')
     expect(wrapper.emitted('select-parts')).toEqual([[[regions[1]], { exclusive: true }]])
@@ -233,11 +229,11 @@ describe('ExternalRecordsList', () => {
 })
 
 describe('parseSavedExternalSelection', () => {
-  it('keeps the level and the keys of uploads', () => {
+  it('keeps the level and the keys of every source', () => {
     expect(parseSavedExternalSelection({
       level: 'record',
-      keys: ['upload/a.json:rec', 'mibig/BGC0000001', 'upload/a.json:rec#r1c1', 3]
-    })).toEqual({ level: 'record', keys: ['upload/a.json:rec', 'upload/a.json:rec#r1c1'] })
+      keys: ['upload/a.json:rec', 'mibig/BGC0000001.4.json:BGC0000001', 'upload/a.json:rec#r1c1', 3]
+    })).toEqual({ level: 'record', keys: ['upload/a.json:rec', 'mibig/BGC0000001.4.json:BGC0000001', 'upload/a.json:rec#r1c1'] })
   })
 
   it('keeps the protocluster level', () => {

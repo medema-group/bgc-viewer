@@ -24,7 +24,6 @@
             <th scope="col">Products</th>
             <th scope="col">Source</th>
             <th scope="col">File</th>
-            <th scope="col"><span class="sr-only">Remove</span></th>
           </tr>
         </thead>
         <tbody>
@@ -54,20 +53,9 @@
             <td :title="part.product.join(', ')">{{ part.product.join(', ') }}</td>
             <td>{{ part.record.sourceLabel }}</td>
             <td class="muted" :title="part.record.filename">{{ part.record.filename }}</td>
-            <td class="remove">
-              <button
-                v-if="startsSource(partRecords, index)"
-                type="button"
-                :aria-label="`Remove ${part.record.sourceLabel} records`"
-                :title="`Remove ${part.record.sourceLabel} records`"
-                @click.stop="emit('remove-source', part.record.source)"
-              >
-                &times;
-              </button>
-            </td>
           </tr>
           <tr v-if="parts.length === 0 && !loading">
-            <td :colspan="byProtocluster ? 9 : 8" class="empty">The external records have no {{ partsName }}.</td>
+            <td :colspan="byProtocluster ? 8 : 7" class="empty">The external records have no {{ partsName }}.</td>
           </tr>
         </tbody>
       </table>
@@ -81,7 +69,6 @@
             <th scope="col" class="number">Regions</th>
             <th scope="col" class="number">Protoclusters</th>
             <th scope="col" class="number">Features</th>
-            <th scope="col"><span class="sr-only">Remove</span></th>
           </tr>
         </thead>
         <tbody>
@@ -100,17 +87,6 @@
             <td class="number">{{ record.regionCount.toLocaleString() }}</td>
             <td class="number">{{ record.protoclusters.length.toLocaleString() }}</td>
             <td class="number">{{ record.featureCount.toLocaleString() }}</td>
-            <td class="remove">
-              <button
-                v-if="startsSource(records, index)"
-                type="button"
-                :aria-label="`Remove ${record.sourceLabel} records`"
-                :title="`Remove ${record.sourceLabel} records`"
-                @click.stop="emit('remove-source', record.source)"
-              >
-                &times;
-              </button>
-            </td>
           </tr>
         </tbody>
       </table>
@@ -120,7 +96,7 @@
 
 <script setup lang="ts">
 // Records loaded from files or external databases, beside the index search, as a
-// list of records, of their regions or of their protoclusters. Uploaded files are
+// list of records, of their regions or of their protoclusters. Files and entries are
 // removed in the load dialog, where they were added. One record is selected at a time;
 // regions and protoclusters are selected like search results, several to compare them
 // (see useRowSelection).
@@ -128,7 +104,6 @@ import { computed } from 'vue'
 import { useRowSelection, type SelectOptions } from '@/composables/useRowSelection'
 import type { SearchLevel } from '@/services/dataProviders/types'
 import {
-  UPLOAD_SOURCE,
   protoclusterNumberOf,
   type ExternalPart,
   type ExternalProtocluster,
@@ -159,14 +134,12 @@ const emit = defineEmits<{
   (event: 'select', record: ExternalRecord): void
   /** The new selection of regions or protoclusters, and whether it replaces other windows' selections. */
   (event: 'select-parts', parts: ExternalPart[], options: SelectOptions): void
-  (event: 'remove-source', source: string): void
 }>()
 
 const byProtocluster = computed(() => props.level === 'protocluster')
 /** The rows of the region or protocluster list. */
 const parts = computed<ExternalPart[]>(() => byProtocluster.value ? props.protoclusters : props.regions)
 const partsName = computed(() => byProtocluster.value ? 'protoclusters' : 'regions')
-const partRecords = computed(() => parts.value.map(part => part.record))
 
 const partName = (part: ExternalPart) => {
   const protocluster = protoclusterNumberOf(part)
@@ -198,11 +171,6 @@ const {
   select: (selected, options) => emit('select-parts', selected, options)
 })
 
-/** Whether the row at `index` is the first of a downloaded source, which carries its remove button. */
-function startsSource(rows: ExternalRecord[], index: number) {
-  const { source } = rows[index]
-  return source !== UPLOAD_SOURCE && rows.findIndex(row => row.source === source) === index
-}
 </script>
 
 <style scoped>
@@ -295,41 +263,10 @@ tbody tr.selected {
   cursor: pointer;
 }
 
-td.remove {
-  width: 30px;
-  padding: 0 4px;
-}
-
 td.empty {
   padding: 24px;
   color: #687681;
   cursor: default;
   text-align: center;
-}
-
-td.remove button {
-  width: 24px;
-  height: 24px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: #687681;
-  cursor: pointer;
-  font-size: 16px;
-  line-height: 1;
-}
-
-td.remove button:hover {
-  background: #fff3f2;
-  color: #a1261d;
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
 }
 </style>

@@ -6,140 +6,202 @@
       <a :href="sourceConfig.homepage" target="_blank" rel="noopener noreferrer">{{ sourceConfig.name }}</a>
     </p>
 
-    <form class="accession-form" @submit.prevent="loadAccession">
+    <form class="accession-form" @submit.prevent="submit">
       <input
         v-model="accession"
         type="text"
         class="accession-input"
         :placeholder="`e.g. ${sourceConfig.example}`"
         :aria-label="`${sourceConfig.name} ${sourceConfig.idDescription}`"
-        :disabled="isLoading"
       />
       <button
         type="submit"
         class="load-btn"
-        :disabled="isLoading || !accession.trim()"
+        :disabled="!accession.trim() || pending.includes(accession.trim())"
       >
-        Load
+        Add
       </button>
     </form>
 
-    <div v-if="error" class="error-message">
+    <div v-if="error" class="error-message" role="alert">
       {{ error }}
     </div>
 
-    <div v-if="isLoading" class="loading-message">
+    <div v-for="acc in pending" :key="acc" class="loading-message">
       <div class="spinner"></div>
-      <span>Loading {{ loadingAccession }}...</span>
+      <span>Loading {{ acc }}...</span>
     </div>
 
-    <div v-else-if="loadedAccession && !error" class="loaded-message">
-      Loaded {{ loadedAccession }} &middot;
-      <a :href="sourceConfig.entryUrl(loadedAccession)" target="_blank" rel="noopener noreferrer">View on {{ sourceConfig.name }}</a>
+    <div v-if="entries.length" class="entries">
+      <div class="entries-header">
+        <h4>Entries ({{ entries.length }})</h4>
+        <button type="button" class="remove-all-btn" @click="removeAll">Remove all</button>
+      </div>
+      <ul class="entry-list">
+        <li v-for="entry in entries" :key="entry.accession" class="entry">
+          <span class="entry-accession">{{ entry.accession }}</span>
+          <a :href="sourceConfig.entryUrl(entry.accession)" target="_blank" rel="noopener noreferrer">View on {{ sourceConfig.name }}</a>
+          <button
+            type="button"
+            class="remove-btn"
+            :aria-label="`Remove ${entry.accession}`"
+            :title="`Remove ${entry.accession}`"
+            @click="remove(entry.accession)"
+          >
+            &times;
+          </button>
+        </li>
+      </ul>
+      <p class="storage-info">Entries are kept in browser storage and load again with the page.</p>
     </div>
   </div>
 </template>
 
-<script>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
-import { EXTERNAL_SOURCES } from '../services/externalSources'
+<script setup lang="ts">
+// Entries fetched by ID from an online database, such as antiSMASH DB or MIBiG. Each
+// entry is added to the list of this source, kept in browser storage like uploaded
+// files, and the whole list is sent on every change. An entry that is added, also one
+// that was there already, is sent to be selected.
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { EXTERNAL_SOURCES } from '@/services/externalSources'
+import { fileStorage } from '@/services/fileStorage'
+import type { LoadedFile } from '@/composables/useExternalRecords'
 
-export default {
-  name: 'AccessionLoader',
-  props: {
-    // Key of the external source to load from
-    source: {
-      type: String,
-      required: true
-    },
-    // Accession to load immediately on mount (e.g. from the ?antismash_db= URL parameter)
-    initialAccession: {
-      type: String,
-      default: ''
-    }
-  },
-  emits: ['files-loaded'],
-  setup(props, { emit }) {
-    const sourceConfig = EXTERNAL_SOURCES[props.source]
-    const storageKey = `bgc-viewer-${props.source}-accession`
-    const accession = ref(props.initialAccession || localStorage.getItem(storageKey) || '')
-    const loadingAccession = ref('')
-    const loadedAccession = ref('')
-    const error = ref('')
-    const isLoading = ref(false)
-    // Aborted on unmount, so a pending download can't update the URL or emit after the user switched sources
-    let abortController = null
+export interface AccessionLoadOptions {
+  /** The name of the file whose records to select. */
+  select?: string
+}
 
-    const loadAccession = async () => {
-      const acc = accession.value.trim()
-      if (!acc) return
+const props = withDefaults(defineProps<{
+  /** Key of the external source to load from. */
+  source: string
+  /** Accessions to add on startup, e.g. from the ?mibig= URL parameter. */
+  addAccessions?: string[]
+}>(), {
+  addAccessions: () => []
+})
 
-      if (!sourceConfig.pattern.test(acc)) {
-        error.value = `Invalid ${sourceConfig.idDescription}: ${acc} (expected e.g. ${sourceConfig.example})`
-        return
-      }
+const emit = defineEmits<{
+  (event: 'files-loaded', files: LoadedFile[], options: AccessionLoadOptions): void
+}>()
 
-      error.value = ''
-      isLoading.value = true
-      loadingAccession.value = acc
-      abortController = new AbortController()
-      const { signal } = abortController
+interface Entry extends LoadedFile {
+  accession: string
+}
 
-      try {
-        // Fetched via the backend, as the external sources don't allow cross-origin requests
-        const response = await fetch(`/api/${props.source}/${acc}`, { signal })
-        if (!response.ok) {
-          const body = await response.json().catch(() => ({}))
-          throw new Error(body.error || `Failed to fetch ${acc} (HTTP ${response.status})`)
-        }
+const sourceConfig = (EXTERNAL_SOURCES as Record<string, any>)[props.source]
+const accession = ref('')
+const entries = ref<Entry[]>([])
+/** The accessions being fetched. */
+const pending = ref<string[]>([])
+const error = ref('')
+const controllers = new Set<AbortController>()
 
-        // Wrap the response as a File so it goes through the same loading path as uploads
-        const blob = await response.blob()
-        if (signal.aborted) return
-        const file = new File([blob], `${acc}.json`, { type: 'application/json' })
+const fileName = (acc: string) => `${acc}.json`
+const accessionOf = (name: string) => name.replace(/\.json$/i, '')
+const files = (): LoadedFile[] => entries.value.map(({ name, type, file }) => ({ name, type, file }))
 
-        localStorage.setItem(storageKey, acc)
-        loadedAccession.value = acc
+function send(select?: string) {
+  emit('files-loaded', files(), select ? { select: fileName(select) } : {})
+}
 
-        // Reflect the loaded accession in the URL so the view can be shared
-        const url = new URL(window.location.href)
-        url.searchParams.set(sourceConfig.urlParam, acc)
-        window.history.replaceState(null, '', url)
-
-        emit('files-loaded', [{ id: 0, name: file.name, type: 'json', file }])
-      } catch (err) {
-        if (signal.aborted) return
-        console.error(`Failed to load from ${sourceConfig.name}:`, err)
-        // fetch() throws a TypeError on network failures
-        error.value = err instanceof TypeError
-          ? `Could not reach the server to load ${acc}`
-          : err.message
-      } finally {
-        isLoading.value = false
-      }
-    }
-
-    onMounted(() => {
-      if (props.initialAccession) {
-        loadAccession()
-      }
-    })
-
-    onBeforeUnmount(() => {
-      abortController?.abort()
-    })
-
-    return {
-      sourceConfig,
-      accession,
-      loadingAccession,
-      loadedAccession,
-      error,
-      isLoading,
-      loadAccession
-    }
+async function save() {
+  try {
+    await fileStorage.saveFiles(files(), props.source)
+  } catch (err) {
+    console.error(`Failed to save the ${sourceConfig.name} entries to browser storage:`, err)
   }
 }
+
+async function fetchEntry(acc: string): Promise<Entry> {
+  const controller = new AbortController()
+  controllers.add(controller)
+  try {
+    // Fetched via the backend, as the external sources don't allow cross-origin requests
+    const response = await fetch(`/api/${props.source}/${acc}`, { signal: controller.signal })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.error || `Failed to fetch ${acc} (HTTP ${response.status})`)
+    }
+    // Wrapped as a File, so it goes the way of uploaded files
+    const blob = await response.blob()
+    const name = fileName(acc)
+    return { accession: acc, name, type: 'json', file: new File([blob], name, { type: 'application/json' }) }
+  } finally {
+    controllers.delete(controller)
+  }
+}
+
+/** Add an entry, fetched unless it is in the list already, and select it. Returns whether it is there. */
+async function add(acc: string): Promise<boolean> {
+  if (!sourceConfig.pattern.test(acc)) {
+    error.value = `Invalid ${sourceConfig.idDescription}: ${acc} (expected e.g. ${sourceConfig.example})`
+    return false
+  }
+  error.value = ''
+  if (entries.value.some(entry => entry.accession === acc)) {
+    send(acc)
+    return true
+  }
+  if (pending.value.includes(acc)) return true
+  pending.value = [...pending.value, acc]
+  try {
+    const entry = await fetchEntry(acc)
+    // It may have been added meanwhile, from the URL and the form at once
+    if (!entries.value.some(other => other.accession === acc)) entries.value = [...entries.value, entry]
+    send(acc)
+    await save()
+    return true
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') return false
+    console.error(`Failed to load from ${sourceConfig.name}:`, err)
+    // fetch() throws a TypeError on network failures
+    error.value = err instanceof TypeError ? `Could not reach the server to load ${acc}` : (err as Error).message
+    return false
+  } finally {
+    pending.value = pending.value.filter(other => other !== acc)
+  }
+}
+
+async function submit() {
+  const acc = accession.value.trim()
+  if (acc && await add(acc) && accession.value.trim() === acc) accession.value = ''
+}
+
+function remove(acc: string) {
+  entries.value = entries.value.filter(entry => entry.accession !== acc)
+  error.value = ''
+  send()
+  void save()
+}
+
+function removeAll() {
+  entries.value = []
+  error.value = ''
+  send()
+  void save()
+}
+
+onMounted(async () => {
+  try {
+    const stored: Entry[] = (await fileStorage.loadFiles(props.source)).map((file: LoadedFile) => ({
+      accession: accessionOf(file.name),
+      name: file.name,
+      type: file.type,
+      file: file.file
+    }))
+    // Before any added while they were read
+    entries.value = [...stored, ...entries.value.filter(entry => !stored.some(other => other.accession === entry.accession))]
+  } catch (err) {
+    console.error(`Failed to restore the ${sourceConfig.name} entries:`, err)
+  }
+  if (entries.value.length) send()
+  for (const acc of props.addAccessions) await add(acc)
+})
+
+onBeforeUnmount(() => {
+  controllers.forEach(controller => controller.abort())
+})
 </script>
 
 <style scoped>
@@ -236,17 +298,109 @@ export default {
   color: #1976d2;
 }
 
-.loaded-message {
-  margin-top: 12px;
-  padding: 8px 10px;
-  background-color: #e8f5e9;
-  border-radius: 4px;
-  font-size: 12px;
-  color: #2e7d32;
+.entries {
+  margin-top: 16px;
 }
 
-.loaded-message a {
-  color: inherit;
+.entries-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e0e0e0;
+  margin-bottom: 8px;
+}
+
+.entries-header h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #2c3e50;
+}
+
+.remove-all-btn {
+  padding: 4px 12px;
+  background-color: #ffebee;
+  color: #f44336;
+  border: 1px solid #ffcdd2;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.remove-all-btn:hover {
+  background-color: #ffcdd2;
+  border-color: #f44336;
+}
+
+.entry-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  background: #fff;
+  font-size: 13px;
+}
+
+.entry-accession {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+  color: #2c3e50;
+}
+
+.entry a {
+  font-size: 12px;
+  color: #1976d2;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.entry a:hover {
+  text-decoration: underline;
+}
+
+.remove-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #999;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.remove-btn:hover {
+  background-color: #ffebee;
+  color: #f44336;
+}
+
+.remove-btn:focus-visible,
+.remove-all-btn:focus-visible {
+  outline: 2px solid #1976d2;
+  outline-offset: 1px;
+}
+
+.storage-info {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: #666;
 }
 
 .spinner {

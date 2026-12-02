@@ -24,6 +24,21 @@ The fastest way to get started. Upload files directly in your browser—no serve
 - Testing the viewer
 - Analyzing single-genome results
 
+### Entries from antiSMASH DB and MIBiG
+
+The **Load data** dialog can also fetch entries by ID: a genome accession number from
+antiSMASH DB, or a versioned entry ID from MIBiG (such as `BGC0002204.3`). Each entry you
+add is listed in its tab, where it can be removed again, and its records appear in the
+**External data** window beside the uploaded files.
+
+Uploaded files and fetched entries are kept in browser storage, so they load again when
+you come back to the page, together with what was selected among them.
+
+An entry can also be added through the page URL, for example
+`?mibig=BGC0002204.3` or `?antismash_db=GCF_000725555.1`. It is added to the entries
+that are there already, and selected and shown in the viewer. The parameter is taken out
+of the URL once read; the URL does not change as you add or remove data.
+
 ## BGC Viewer API (Backend with Database)
 
 For larger datasets or when you want persistent access to your data with powerful search capabilities.

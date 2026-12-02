@@ -13,16 +13,16 @@
       </button>
     </nav>
 
-    <!-- Every loader stays mounted: uploads restore from browser storage and
-         accessions in the URL load on startup, before the dialog is opened. -->
+    <!-- Every loader stays mounted: uploads and entries restore from browser storage,
+         and accessions in the URL are added on startup, before the dialog is opened. -->
     <div v-show="active === UPLOAD_SOURCE" class="source-pane">
       <FileUpload @files-loaded="emit('loaded', UPLOAD_SOURCE, $event)" />
     </div>
     <div v-for="(_, source) in EXTERNAL_SOURCES" v-show="active === source" :key="source" class="source-pane">
       <AccessionLoader
         :source="source"
-        :initial-accession="initialAccessions[source] ?? ''"
-        @files-loaded="emit('loaded', source, $event)"
+        :add-accessions="initialAccessions[source] ?? []"
+        @files-loaded="(files, options) => emit('loaded', source, files, options)"
       />
     </div>
   </AppDialog>
@@ -30,7 +30,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import AccessionLoader from './AccessionLoader.vue'
+import AccessionLoader, { type AccessionLoadOptions } from './AccessionLoader.vue'
 import AppDialog from './AppDialog.vue'
 import FileUpload from './FileUpload.vue'
 import { UPLOAD_SOURCE, sourceLabel, type LoadedFile } from '@/composables/useExternalRecords'
@@ -38,15 +38,16 @@ import { EXTERNAL_SOURCES } from '@/services/externalSources'
 
 withDefaults(defineProps<{
   open: boolean
-  /** Accession per external source to load on startup, as from the page URL. */
-  initialAccessions?: Record<string, string>
+  /** Accessions per external source to add on startup, as from the page URL. */
+  initialAccessions?: Record<string, string[]>
 }>(), {
   initialAccessions: () => ({})
 })
 
 const emit = defineEmits<{
   (event: 'close'): void
-  (event: 'loaded', source: string, files: LoadedFile[]): void
+  /** All files of a source, and which of them to select. */
+  (event: 'loaded', source: string, files: LoadedFile[], options?: AccessionLoadOptions): void
 }>()
 
 const tabs = [

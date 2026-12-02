@@ -75,15 +75,13 @@ describe('ExternalDataWindow', () => {
     expect(wrapper.get('.compact-count').text()).toBe('1 of 1 region selected')
   })
 
-  it('lists records at the record level, with their sources to remove', async () => {
+  it('lists records at the record level', async () => {
     const wrapper = mountWindow({ level: 'record' })
 
     expect(wrapper.findAll('thead th').map(th => th.text()).slice(0, 2)).toEqual(['Record', 'Source'])
     await wrapper.get('tbody tr').trigger('click')
-    await wrapper.get('[aria-label="Remove MIBiG records"]').trigger('click')
 
     expect(wrapper.emitted('select')).toEqual([[externalRecord]])
-    expect(wrapper.emitted('remove-source')).toEqual([['mibig']])
   })
 
   it('offers protoclusters, regions and records', async () => {
