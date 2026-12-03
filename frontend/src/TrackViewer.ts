@@ -28,6 +28,7 @@ export type AnnotationData = {
   fy?: number; // Fractional y position of the annotation, default is 0.5
                // (anchor is center for boxes/arrows or focal position for markers)
   heightFraction?: number; // Fraction of track height
+  heightInset?: number; // Pixels taken off the height, half above and half below, e.g. to show an annotation beneath
   direction?: 'left' | 'right';
   fill?: string;
   stroke?: string;
@@ -1139,9 +1140,10 @@ export class TrackViewer {
     const trackHeight = this.getTrackHeight(trackData);
     
     // Calculate height based on heightFraction if provided, otherwise use default
-    const height = annotation.heightFraction !== undefined 
+    const fullHeight = annotation.heightFraction !== undefined
       ? trackHeight * annotation.heightFraction
       : trackHeight / 2;
+    const height = Math.max(1, fullHeight - (annotation.heightInset ?? 0));
     
     // Center the annotation vertically in the track
     //const cy = (trackHeight - height) / 2;

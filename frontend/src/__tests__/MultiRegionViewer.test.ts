@@ -93,7 +93,10 @@ describe('MultiRegionViewer', () => {
     expect(provider.getPfamColorMap).toHaveBeenCalledOnce()
     expect(wrapper.get('.multi-summary').text()).toMatch(/^Genes and Pfam domains of 2 regions/)
     expect(domains()).toHaveLength(2)
-    expect((domains()[0].element.querySelector('rect:not(.annotation-backdrop)') as SVGRectElement).style.fill).toBe('#123456')
+    const domainRect = domains()[0].element.querySelector('rect:not(.annotation-backdrop)') as SVGRectElement
+    expect(domainRect.style.fill).toBe('#123456')
+    // A pixel less above and below than the gene arrows' bodies, half the 34 px track
+    expect(Number(domainRect.getAttribute('height'))).toBe(15)
 
     // Switching back and forth needs nothing new; a new item needs both types
     await wrapper.get('input[role="switch"]').setValue(false)

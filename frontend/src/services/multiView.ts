@@ -117,8 +117,10 @@ function domainAnnotation(
     label: name,
     start,
     end,
-    // As high as the gene arrows' bodies, which are half the track high, to cover them
+    // As high as the gene arrows' bodies, which are half the track high, less a pixel
+    // above and below, so the gene's outline shows around the domain
     heightFraction: 0.5,
+    heightInset: 2,
     fill: color,
     stroke: color,
     tooltip: [
