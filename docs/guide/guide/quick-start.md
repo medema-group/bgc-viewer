@@ -35,7 +35,7 @@ click **Load data...** in the **External data** window next to the search window
 
 ## Basic Navigation
 
-- **Zoom**: Use mouse wheel or pinch gesture
+- **Zoom**: Hold Ctrl (Cmd on macOS) and scroll, or pinch on a trackpad; scrolling alone scrolls the page
 - **Pan**: Click and drag
 - **Select**: Click on genes or domains
 - **Viewer menu**: Right-click the menu button on the top right for options

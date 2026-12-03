@@ -146,6 +146,7 @@ export class TrackViewer {
   private resizeHandler?: () => void; // Store resize handler for cleanup
   private resizeObserver?: ResizeObserver; // Store ResizeObserver for cleanup
   private static readonly LABEL_PADDING = 24; // Padding for labels that extend above tracks
+  private static readonly MAX_WHEEL_ZOOM_STEP = 0.25; // Largest zoom of one wheel event, as a power of 2 (2^0.25 ≈ 1.19 times)
   private static readonly ZOOM_TO_ANNOTATION_FILL = 0.75; // Fraction of the view an annotation zoomed to takes up, the rest is split as margin on both sides
   private contextMenuController?: ContextMenuController;
   private showTrackLabels: boolean;
@@ -392,8 +393,19 @@ export class TrackViewer {
         if (event.type === 'dblclick' && Date.now() - this.lastAnnotationDoubleClickTime < TrackViewer.DOUBLE_CLICK_INTERVAL) {
           return false;
         }
-        // Allow default zoom behavior
+        // The wheel zooms only with Ctrl or Cmd held, so it scrolls the page otherwise. A
+        // trackpad pinch comes as a wheel event with ctrlKey set, so it zooms too.
+        if (event.type === 'wheel') {
+          return event.ctrlKey || event.metaKey;
+        }
+        // Ctrl+click is a right click on macOS, which opens the track menu
         return !event.ctrlKey && !event.button;
+      })
+      .wheelDelta((event: WheelEvent) => {
+        // d3's default, which zooms 10 times faster with Ctrl for the small steps of a pinch
+        const delta = -event.deltaY * (event.deltaMode === 1 ? 0.05 : event.deltaMode ? 1 : 0.002) * (event.ctrlKey ? 10 : 1);
+        // A mouse wheel's notch with Ctrl would zoom 4 times at once; keep a step small
+        return Math.max(-TrackViewer.MAX_WHEEL_ZOOM_STEP, Math.min(TrackViewer.MAX_WHEEL_ZOOM_STEP, delta));
       })
       .on('zoom', (event: D3ZoomEvent<SVGSVGElement, unknown>) => {
         this.currentTransform = event.transform;
