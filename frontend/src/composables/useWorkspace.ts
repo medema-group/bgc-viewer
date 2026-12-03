@@ -89,6 +89,8 @@ export function parseSavedWorkspace(value: unknown): SavedWorkspace | null {
 export interface WorkspaceOptions {
   /** Where the search windows are saved and restored from; not saved without one. */
   storage?: Storage | null
+  /** Called when a search window drops its selected hits by itself, as a new query runs. */
+  onSelectionCleared?: (id: string) => void
 }
 
 export function useWorkspace(getProvider: () => BGCViewerAPIProvider | null, options: WorkspaceOptions = {}) {
@@ -141,7 +143,10 @@ export function useWorkspace(getProvider: () => BGCViewerAPIProvider | null, opt
   }
 
   function createWindow(id: string, label: string, init: Partial<AdvancedSearch['state']>): SearchWindowState {
-    const search = useAdvancedSearch(getProvider, { getSchema })
+    const search = useAdvancedSearch(getProvider, {
+      getSchema,
+      onSelectionCleared: () => options.onSelectionCleared?.(id)
+    })
     Object.assign(search.state, init)
     // Its label can change; its search keeps reactive state of its own
     return shallowReactive({ id, label, search })

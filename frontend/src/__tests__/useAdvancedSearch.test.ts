@@ -1,7 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AUTO_SEARCH_DELAY, PAGE_SIZE, useAdvancedSearch } from '@/composables/useAdvancedSearch'
+import { AUTO_SEARCH_DELAY, PAGE_SIZE, useAdvancedSearch, type SearchHit } from '@/composables/useAdvancedSearch'
 import type { BGCViewerAPIProvider } from '@/services/dataProviders/BGCViewerAPIProvider'
 import type { SearchFieldInfo, SearchSchema } from '@/services/dataProviders/types'
 import { RAW_QUERY_FIELD, conditionRow, createCondition, groupRow } from '@/services/filterRows'
@@ -224,6 +224,57 @@ describe('useAdvancedSearch', () => {
     expect(criteria.filter.conditions[0]).toMatchObject({ field: 'product', value: ['NRPS'] })
   })
 
+  it('keeps the selected hits while paging and sorting, and drops them for a new query or level', async () => {
+    const provider = fakeProvider()
+    const onSelectionCleared = vi.fn()
+    const search = useAdvancedSearch(() => provider as unknown as BGCViewerAPIProvider, {
+      autoSearchDelay: 0,
+      onSelectionCleared
+    })
+    await search.loadSchema()
+    await search.search()
+    const hits = [{ region_id: 'r1' }, { region_id: 'r2' }] as unknown as SearchHit[]
+    search.state.selectedHits = hits
+
+    // Also those selected on another page
+    await search.goToPage(2)
+    await search.goToPage(1)
+    await search.setSort({ field: 'organism', order: 'desc' })
+    expect(search.state.selectedHits).toEqual(hits)
+    expect(onSelectionCleared).not.toHaveBeenCalled()
+
+    await search.setLevel('protocluster')
+    expect(search.state.selectedHits).toEqual([])
+    expect(onSelectionCleared).toHaveBeenCalledTimes(1)
+
+    search.state.selectedHits = hits
+    search.useQueryString('NRPS')
+    await search.search()
+    expect(search.state.selectedHits).toEqual([])
+    expect(onSelectionCleared).toHaveBeenCalledTimes(2)
+
+    // Without a selection, there is nothing to drop
+    search.useQueryString('T1PKS')
+    await search.search()
+    expect(onSelectionCleared).toHaveBeenCalledTimes(2)
+  })
+
+  it('searches the unchanged rows again after a failed search when asked', async () => {
+    const { provider, search } = setup()
+    await search.loadSchema()
+    provider.search.mockRejectedValueOnce(new Error('Network down'))
+    await search.search()
+    expect(search.state.error).toMatchObject({ message: 'Network down' })
+
+    await search.searchNow()
+    expect(provider.search).toHaveBeenCalledTimes(2)
+    expect(search.state.error).toBeNull()
+
+    // Once it ran, asking again does not search again
+    await search.searchNow()
+    expect(provider.search).toHaveBeenCalledTimes(2)
+  })
+
   describe('searching by itself', () => {
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -286,6 +337,42 @@ describe('useAdvancedSearch', () => {
 
       await pause()
       expect(provider.search).not.toHaveBeenCalled()
+    })
+
+    it('starts no search once disposed while the fields are being fetched', async () => {
+      const provider = fakeProvider()
+      let giveSchema!: (value: SearchSchema) => void
+      provider.getSearchSchema.mockReturnValueOnce(new Promise(resolve => { giveSchema = resolve }))
+      const search = useAdvancedSearch(() => provider as unknown as BGCViewerAPIProvider)
+
+      const opening = search.openIndex()
+      search.dispose()
+      giveSchema(schema)
+      await opening
+      await pause()
+      expect(provider.search).not.toHaveBeenCalled()
+      expect(search.state.schema).toBeNull()
+    })
+
+    it('runs a search under way again after a level change replaced it', async () => {
+      const { provider, search } = setup()
+      await search.loadSchema()
+      search.state.rows = [conditionRow(createCondition('product', 'in', ['NRPS']))]
+      await search.search()
+
+      // The edited rows are searched, and the level is changed before the results come
+      provider.search.mockReturnValueOnce(new Promise(() => {}))
+      search.state.rows = [conditionRow(createCondition('product', 'in', ['T1PKS']))]
+      await pause()
+      expect(search.state.loading).toBe(true)
+      await search.setLevel('protocluster')
+      expect(lastSearch(provider)![1].filter.conditions[0]).toMatchObject({ value: ['NRPS'] })
+
+      // What was shown is at the new level, and what the rows ask follows at that level
+      await pause()
+      expect(lastSearch(provider)![0]).toBe('protocluster')
+      expect(lastSearch(provider)![1].filter.conditions[0]).toMatchObject({ value: ['T1PKS'] })
+      expect(search.state.searchedRows).toMatchObject([{ condition: { value: ['T1PKS'] } }])
     })
   })
 

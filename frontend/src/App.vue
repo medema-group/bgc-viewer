@@ -292,7 +292,8 @@ export default {
     } catch {
       // Without storage, the searches last as long as the page
     }
-    const workspace = useWorkspace(() => apiProvider, { storage })
+    // A new query or level drops a window's selected hits, which the viewer then stops showing
+    const workspace = useWorkspace(() => apiProvider, { storage, onSelectionCleared: () => applySelection() })
     const externalRecords = useExternalRecords()
     const loadDialogOpen = ref(false)
     // The keys of the selected external record, or of its selected regions or protoclusters

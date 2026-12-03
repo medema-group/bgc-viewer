@@ -64,6 +64,11 @@ export interface AdvancedSearchOptions {
    * Defaults to AUTO_SEARCH_DELAY.
    */
   autoSearchDelay?: number
+  /**
+   * Called when a new query or level drops the selected hits, which the search does by
+   * itself; not when they are dropped through `clearResults`, `reset` or opening an index.
+   */
+  onSelectionCleared?: () => void
 }
 
 /** A deep copy of builder rows, which share no objects with the rows copied. */
@@ -101,9 +106,11 @@ export function useAdvancedSearch(
   })
   let searchRequest = 0
   let schemaRequest = 0
-  /** The query of the last search asked for, run or under way. */
+  /** The query of the last search asked for, run or under way, paging and sorting included. */
   let lastQuery: string | null = null
   let autoSearchTimer: ReturnType<typeof setTimeout> | null = null
+  /** Whether its window was closed, after which it no longer searches. */
+  let disposed = false
   const autoSearchDelay = options.autoSearchDelay ?? AUTO_SEARCH_DELAY
 
   /** Fields offered by the builder: the schema's, with the query-string pseudo-field after "Any text". */
@@ -140,7 +147,7 @@ export function useAdvancedSearch(
   }
 
   async function loadSchema() {
-    if (state.schema || state.schemaLoading) return
+    if (state.schema || state.schemaLoading || disposed) return
     const request = ++schemaRequest
     state.schemaLoading = true
     state.schemaError = null
@@ -159,16 +166,23 @@ export function useAdvancedSearch(
     }
   }
 
-  // The first page of a new search starts without a selection, unless it runs again what
-  // gave the selection, as on reopening the index it was made on
+  // The results of a new query or level start without a selection, unless they are what
+  // gave the selection, as on reopening the index it was made on. Paging and sorting keep
+  // it, also the hits selected on other pages.
   async function fetchPage(
     criteria: SearchCriteria,
     level: SearchLevel,
     page: number,
     rows: FilterRow[] | null = state.searchedRows,
-    { keepSelection = false } = {}
+    { clearSelection = false } = {}
   ) {
+    if (disposed) return
     const request = ++searchRequest
+    // This is what will be shown, so the rows it was asked by are those searched last. A
+    // search under way for other rows that it replaces is run again after it.
+    const query = rows && queryKey(rows)
+    const replaced = state.loading && query !== lastQuery
+    lastQuery = query
     state.loading = true
     state.error = null
     try {
@@ -181,17 +195,22 @@ export function useAdvancedSearch(
         facets: refineFields.value
       })
       if (request === searchRequest) {
-        if (page === 1 && !keepSelection) state.selectedHits = []
+        const cleared = clearSelection && state.selectedHits.length > 0
+        if (cleared) state.selectedHits = []
         state.response = response
         state.searchedCriteria = criteria
         state.searchedRows = rows
         state.searchedLevel = level
         state.page = page
+        if (cleared) options.onSelectionCleared?.()
       }
     } catch (error) {
       if (request === searchRequest) state.error = toSearchError(error, 'search_failed')
     } finally {
-      if (request === searchRequest) state.loading = false
+      if (request === searchRequest) {
+        state.loading = false
+        if (replaced) scheduleSearch()
+      }
     }
   }
 
@@ -205,15 +224,14 @@ export function useAdvancedSearch(
 
   async function runRows(rows: FilterRow[], level: SearchLevel, { keepSelection = false } = {}) {
     cancelScheduledSearch()
-    lastQuery = queryKey(rows)
     const pruned = pruneRows(rows)
-    await fetchPage({ filter: rowsToGroup(pruned) }, level, 1, cloneRows(pruned), { keepSelection })
+    await fetchPage({ filter: rowsToGroup(pruned) }, level, 1, cloneRows(pruned), { clearSelection: !keepSelection })
   }
 
   /** Search the rows after a pause in editing them, unless they ask what was searched last. */
   function scheduleSearch() {
     cancelScheduledSearch()
-    if (autoSearchDelay <= 0) return
+    if (autoSearchDelay <= 0 || disposed) return
     autoSearchTimer = setTimeout(() => {
       autoSearchTimer = null
       void searchNow()
@@ -230,16 +248,26 @@ export function useAdvancedSearch(
   const scope = effectScope()
   scope.run(() => watch(() => queryKey(state.rows), scheduleSearch))
 
-  /** Search the rows now instead of after the pause, unless they ask what was searched last. */
+  /**
+   * Search the rows now instead of after the pause, unless they ask what was searched
+   * last; after a failed search, they are searched again.
+   */
   async function searchNow() {
     cancelScheduledSearch()
-    if (state.schema && queryKey(state.rows) !== lastQuery) await search()
+    if (state.schema && (state.error || queryKey(state.rows) !== lastQuery)) await search()
   }
 
-  /** Stop searching by itself, as when its window is closed. */
+  /**
+   * Stop searching, as when its window is closed: also requests under way are let go,
+   * so that neither they nor what waits on them can start a search.
+   */
   function dispose() {
+    disposed = true
     cancelScheduledSearch()
     scope.stop()
+    searchRequest += 1
+    state.loading = false
+    forgetSchema()
   }
 
   async function goToPage(page: number) {
@@ -253,7 +281,7 @@ export function useAdvancedSearch(
 
   async function setLevel(level: SearchLevel) {
     state.level = level
-    if (state.searchedCriteria) await fetchPage(state.searchedCriteria, level, 1)
+    if (state.searchedCriteria) await fetchPage(state.searchedCriteria, level, 1, state.searchedRows, { clearSelection: true })
   }
 
   /** Narrow the search to `field` = `value`, as a refine-panel click asks, and run it. */

@@ -1,7 +1,8 @@
 import { flushPromises } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 
-import { VIEWER, WORKSPACE_STORAGE_KEY, useWorkspace } from '@/composables/useWorkspace'
+import { VIEWER, WORKSPACE_STORAGE_KEY, useWorkspace, type WorkspaceOptions } from '@/composables/useWorkspace'
+import type { SearchHit } from '@/composables/useAdvancedSearch'
 import type { BGCViewerAPIProvider } from '@/services/dataProviders/BGCViewerAPIProvider'
 import type { SearchSchema } from '@/services/dataProviders/types'
 import { RAW_QUERY_FIELD, conditionRow, createCondition } from '@/services/filterRows'
@@ -33,14 +34,15 @@ function memoryStorage(initial: Record<string, string> = {}) {
   }
 }
 
-function setup(storage?: ReturnType<typeof memoryStorage>) {
+function setup(storage?: ReturnType<typeof memoryStorage>, options: Omit<WorkspaceOptions, 'storage'> = {}) {
   const provider = {
     getSearchSchema: vi.fn().mockResolvedValue(schema),
     search: vi.fn().mockResolvedValue({ hits: [], has_more: false, total: 3, facets: {} }),
     getFieldValues: vi.fn()
   }
   const workspace = useWorkspace(() => provider as unknown as BGCViewerAPIProvider, {
-    storage: storage as unknown as Storage
+    storage: storage as unknown as Storage,
+    ...options
   })
   return { provider, workspace }
 }
@@ -114,6 +116,32 @@ describe('useWorkspace', () => {
 
     workspace.removeSearch(first.id)
     expect(workspace.focus.value).toBe(VIEWER)
+  })
+
+  it('tells which window dropped its selected hits as it searched something new', async () => {
+    const onSelectionCleared = vi.fn()
+    const { workspace } = setup(undefined, { onSelectionCleared })
+    await workspace.openIndex()
+    const { search } = workspace.searches.value[0]
+    search.state.selectedHits = [{ region_id: 'r1' }] as unknown as SearchHit[]
+
+    search.state.rows = coelicolor()
+    await search.searchNow()
+    expect(search.state.selectedHits).toEqual([])
+    expect(onSelectionCleared).toHaveBeenCalledTimes(1)
+    expect(onSelectionCleared).toHaveBeenCalledWith('search-1')
+  })
+
+  it('starts no search in a window closed while it fetches its fields', async () => {
+    const { provider, workspace } = setup()
+    await workspace.openIndex()
+    provider.search.mockClear()
+
+    const window = workspace.addSearch({ rows: coelicolor() }, { run: true })
+    workspace.removeSearch(window.id)
+    await flushPromises()
+    expect(provider.search).not.toHaveBeenCalled()
+    expect(window.search.state.schema).toBeNull()
   })
 
   it('runs the searched queries again on another index and keeps the others unsearched', async () => {

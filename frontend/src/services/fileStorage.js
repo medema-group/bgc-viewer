@@ -16,6 +16,8 @@ const DEFAULT_SOURCE = 'upload'
 class FileStorageService {
   constructor() {
     this.db = null
+    /** How many saves each source was asked for, so only the last one is written. */
+    this.saves = new Map()
   }
 
   /**
@@ -60,6 +62,10 @@ class FileStorageService {
    * @param {string} source - the source they belong to
    */
   async saveFiles(files, source = DEFAULT_SOURCE) {
+    // Saves of one source can finish reading their files out of order: one that a later
+    // save overtakes is dropped, or it would bring back files the later one removed
+    const save = (this.saves.get(source) ?? 0) + 1
+    this.saves.set(source, save)
     if (!this.db) await this.init()
 
     // Read all files before the transaction starts, as it ends when it waits on anything else
@@ -76,6 +82,7 @@ class FileStorageService {
         timestamp: Date.now()
       }))
     )
+    if (this.saves.get(source) !== save) return
 
     // One transaction, so saves of different sources can't interleave
     const transaction = this.db.transaction([STORE_NAME], 'readwrite')
