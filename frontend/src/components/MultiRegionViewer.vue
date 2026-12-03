@@ -3,7 +3,8 @@
     <div class="multi-bar">
       <p class="multi-summary">
         {{ withDomains ? 'Genes and Pfam domains' : 'Genes' }} of {{ items.length }} {{ unit }}, each from its start;
-        click a label to show it in its record, drag it to reorder
+        click a label to show it in its record, drag it to reorder; Ctrl/⌘-drag a track to shift it,
+        right-click it to reverse it
         <span v-if="loading" class="multi-status" role="status">
           · Loading {{ loadedCount.toLocaleString() }} of {{ items.length.toLocaleString() }}...
         </span>
@@ -35,6 +36,8 @@
 // lives, so changing the selection or showing the domains only fetches what is new.
 // Items may come from different sources, each fetched from its own provider.
 // Clicking a track's label asks for its item to be inspected in the record viewer.
+// Tracks can be shifted with Ctrl/Cmd-drag and reversed from their menu, to line items up
+// by hand; their placements are the caller's, by item key, so it can keep them.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { TrackViewer } from '@/TrackViewer'
 import type { TrackLabelMode } from '@/TrackViewer'
@@ -45,9 +48,10 @@ import {
   MULTI_VIEW_FEATURE_TYPES,
   buildMultiViewData,
   itemLength,
+  placedExtent,
   rangeKey
 } from '@/services/multiView'
-import type { MultiViewMode } from '@/services/multiView'
+import type { MultiViewMode, MultiViewPlacements } from '@/services/multiView'
 
 /** Most ranges fetched in one request; the tracks fill in after each. */
 const BATCH_SIZE = 50
@@ -65,15 +69,20 @@ const props = withDefaults(defineProps<{
   itemKind?: string
   /** The key of the item shown in the record viewer, whose label is marked. */
   inspectedKey?: string | null
+  /** How the tracks are shifted and reversed, by item key. */
+  placements?: MultiViewPlacements
 }>(), {
   dataProvider: null,
   itemKind: 'item',
-  inspectedKey: null
+  inspectedKey: null,
+  placements: () => ({})
 })
 
 const emit = defineEmits<{
   (event: 'error', message: string): void
   (event: 'inspect', item: MultiViewItem): void
+  /** The tracks were shifted or reversed; the placements of all tracks that are. */
+  (event: 'update:placements', placements: MultiViewPlacements): void
 }>()
 
 const readMode = (): MultiViewMode => {
@@ -140,18 +149,32 @@ const countLoaded = () => {
   loadedCount.value = props.items.filter(item => missingTypes(item).length === 0 || errors.value.has(cacheKey(item))).length
 }
 
-// The domain spans the longest item; a viewer is made anew when that changes, and
-// otherwise keeps its zoom as tracks come and go
+// The domain spans the longest item, and the tracks shifted beyond it, with some room
+function domainOf(): [number, number] {
+  const [low, high] = placedExtent(props.items, props.placements)
+  const padding = (high - low) * 0.02
+  return [low - padding, high + padding]
+}
+
+// Fit the viewer's domain to the items as placed now, showing what it showed
+function fitDomain() {
+  if (!viewer) return
+  const domain = domainOf()
+  const [start, end] = viewer.getConfig().domain
+  if (domain[0] !== start || domain[1] !== end) viewer.setDomain(domain)
+}
+
+// A viewer is made anew when the longest item changes, and otherwise keeps its zoom as
+// tracks come and go, and as they are shifted
 function render() {
   if (!viewerContainer.value) return
   const length = Math.max(1, ...props.items.map(itemLength))
   if (!viewer || length !== viewerLength) {
     viewer?.destroy()
-    const padding = length * 0.02
     viewer = new TrackViewer({
       container: viewerContainer.value,
       height: 400,
-      domain: [-padding, length + padding],
+      domain: domainOf(),
       trackHeight: 34,
       // Zooming out stops at the longest item; zooming in goes down to about 100 bp
       zoomExtent: [1, Math.max(1000, length / 100)],
@@ -161,6 +184,10 @@ function render() {
       onTrackOrderChange: order => { trackOrder = order },
       trackLabelModes,
       onTrackLabelModesChange: modes => { trackLabelModes = modes },
+      shiftTracks: true,
+      reverseTracks: true,
+      trackPlacements: props.placements,
+      onTrackPlacementsChange: placements => emit('update:placements', placements),
       onTrackLabelClick: track => {
         const item = props.items.find(candidate => candidate.key === track.id)
         if (item) emit('inspect', item)
@@ -168,11 +195,23 @@ function render() {
     })
     viewer.setSelectedTrack(props.inspectedKey)
     viewerLength = length
+  } else {
+    fitDomain()
   }
   viewer.setData(buildMultiViewData(props.items, featuresOf, { mode: mode.value, pfamColors }))
 }
 
 watch(() => props.inspectedKey, key => viewer?.setSelectedTrack(key))
+
+// Placements changed in the viewer come back the same; others, as restored or forgotten
+// with the selection, are applied. The domain grows with tracks shifted beyond it.
+watch(() => props.placements, placements => {
+  if (!viewer) return
+  if (JSON.stringify(placements) !== JSON.stringify(viewer.getTrackPlacements())) {
+    viewer.setTrackPlacements(placements)
+  }
+  fitDomain()
+})
 
 // The colours are fetched once, the first time domains are shown
 async function loadPfamColors() {
@@ -371,6 +410,11 @@ onUnmounted(() => {
   background: #ffebee;
   color: #d32f2f;
   font-size: 13px;
+}
+
+/* The mark after the label of a reversed track */
+.viewer-container :deep(.track-reversed-icon) {
+  color: #687681;
 }
 
 /* Labels open their item in the record viewer; the inspected one is marked */

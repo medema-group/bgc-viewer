@@ -250,6 +250,22 @@ describe('useWorkspace', () => {
         expect(restored.search.state.selectedHits).toEqual([])
       })
 
+      it('keep how the tracks of the compared items were shifted and reversed', async () => {
+        const storage = memoryStorage()
+        const before = setup(storage).workspace
+        before.trackPlacements.value = { 'recA.json:recA:r1': { offset: -120, reversed: true }, 'recA.json:recA:r2': { offset: 40 } }
+        await flushPromises()
+        expect(storage.saved().trackPlacements).toEqual(before.trackPlacements.value)
+
+        // Saved placements that are not placements are left out
+        const saved = { ...storage.saved(), trackPlacements: { ...storage.saved().trackPlacements, bad: { offset: 'far' }, worse: 3 } }
+        const { workspace } = setup(memoryStorage({ [WORKSPACE_STORAGE_KEY]: JSON.stringify(saved) }))
+        expect(workspace.trackPlacements.value).toEqual({
+          'recA.json:recA:r1': { offset: -120, reversed: true },
+          'recA.json:recA:r2': { offset: 40 }
+        })
+      })
+
       it('are dropped when another index opens', async () => {
         const workspace = await reloaded('/data/index')
         const [restored] = workspace.searches.value

@@ -82,8 +82,8 @@ describe('buildMultiViewData', () => {
 
   it('gives every item a track and a baseline as long as the item, in order', () => {
     expect(data.tracks).toEqual([
-      { id: items[0].key, label: 'recA r1' },
-      { id: items[1].key, label: 'recB r2' }
+      { id: items[0].key, label: 'recA r1', extent: [0, 2000] },
+      { id: items[1].key, label: 'recB r2', extent: [0, 1000] }
     ])
     expect(data.primitives!.map(p => [p.trackId, p.start, p.end])).toEqual([
       [items[0].key, 0, 2000],

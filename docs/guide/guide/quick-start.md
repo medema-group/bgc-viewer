@@ -37,6 +37,7 @@ click **Load data...** in the **External data** window next to the search window
 
 - **Zoom**: Hold Ctrl (Cmd on macOS) and scroll, or pinch on a trackpad; scrolling alone scrolls the page
 - **Pan**: Click and drag
+- **Line up compared regions**: When several regions or protoclusters are compared, hold Ctrl (Cmd on macOS) and drag a track to shift it, or right-click it and choose **Reverse direction**. These are kept with the selection
 - **Select**: Click on genes or domains
 - **Viewer menu**: Right-click the menu button on the top right for options
 

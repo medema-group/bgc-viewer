@@ -123,6 +123,28 @@ describe('MultiRegionViewer', () => {
     wrapper.unmount()
   })
 
+  it('places tracks as given, and reverses them from their menu', async () => {
+    const { wrapper } = await mountViewer({ placements: { [items[1].key]: { offset: 200 } } })
+    // Where the gene of the second item starts, in pixels
+    const geneX = () => Number(wrapper.element
+      .querySelector(`[id="${items[1].key}:cds:0"] path:not(.annotation-backdrop)`)!
+      .getAttribute('d')!.trim().match(/^M\s*(-?[\d.]+)/)![1])
+    const shifted = geneX()
+    await wrapper.setProps({ placements: {} })
+    expect(geneX()).toBeLessThan(shifted)
+
+    // The second track is 34-68 px down the chart; in jsdom, pointer positions are client positions
+    wrapper.element.querySelector('svg')!
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 50 }))
+    Array.from(document.querySelectorAll<HTMLElement>('.track-viewer-menu-item'))
+      .find(item => item.textContent?.includes('Reverse direction'))!
+      .click()
+
+    expect(wrapper.emitted('update:placements')).toEqual([[{ [items[1].key]: { reversed: true } }]])
+    expect(label(wrapper, items[1].key).classList.contains('reversed')).toBe(true)
+    wrapper.unmount()
+  })
+
   it('asks to inspect the item of a clicked label and marks the inspected one', async () => {
     const { wrapper } = await mountViewer()
     label(wrapper, items[1].key).dispatchEvent(new MouseEvent('click', { bubbles: true }))

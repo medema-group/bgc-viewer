@@ -5,13 +5,15 @@
 // Given a storage, the search windows are saved in it as they change and come back
 // from it on the next visit: their labels, builder rows, the searches they ran, which
 // run again once an index is open, and their selected hits, kept when that index is
-// the one they were selected on. Results are not saved.
+// the one they were selected on. Results are not saved. With them go the placements of
+// the tracks of the compared items, as shifted and reversed in the multi view.
 import { computed, ref, shallowReactive, shallowRef, watch } from 'vue'
 import type { BGCViewerAPIProvider } from '@/services/dataProviders/BGCViewerAPIProvider'
 import type { SearchLevel, SearchSchema, SearchSort } from '@/services/dataProviders/types'
 import type { SearchHit } from '@/services/searchNavigation'
 import { cloneRows, useAdvancedSearch, type AdvancedSearch } from '@/composables/useAdvancedSearch'
 import type { FilterRow } from '@/services/filterRows'
+import { parseMultiViewPlacements, type MultiViewPlacements } from '@/services/multiView'
 
 /** Id of the external data window. */
 export const EXTERNAL_WINDOW = 'external'
@@ -47,6 +49,8 @@ export interface SavedWorkspace {
   /** The index the searches last ran on, which their selections belong to; null before any. */
   index: string | null
   searches: SavedSearch[]
+  /** How the tracks of the compared items are shifted and reversed, by item key. */
+  trackPlacements: MultiViewPlacements
 }
 
 const LEVELS: SearchLevel[] = ['protocluster', 'region', 'record']
@@ -77,7 +81,8 @@ export function parseSavedWorkspace(value: unknown): SavedWorkspace | null {
     version: 1,
     focus: typeof saved.focus === 'string' ? saved.focus : VIEWER,
     index: typeof saved.index === 'string' ? saved.index : null,
-    searches
+    searches,
+    trackPlacements: parseMultiViewPlacements(saved.trackPlacements)
   }
 }
 
@@ -91,6 +96,8 @@ export function useWorkspace(getProvider: () => BGCViewerAPIProvider | null, opt
   const searches = shallowRef<SearchWindowState[]>([])
   /** The window shown at normal size, or the viewer. */
   const focus = ref<string>(VIEWER)
+  /** How the tracks of the compared items are shifted and reversed, by item key. */
+  const trackPlacements = shallowRef<MultiViewPlacements>({})
   let counter = 0
   /** Whether an index was opened, so a new search can fetch its fields. */
   let indexOpen = false
@@ -155,7 +162,8 @@ export function useWorkspace(getProvider: () => BGCViewerAPIProvider | null, opt
         searchedRows: state.searchedRows,
         searchedLevel: state.searchedLevel,
         selectedHits: state.selectedHits
-      }))
+      })),
+      trackPlacements: trackPlacements.value
     }
   }
 
@@ -176,6 +184,7 @@ export function useWorkspace(getProvider: () => BGCViewerAPIProvider | null, opt
     // New windows are numbered after the restored ones
     counter = Math.max(0, ...saved.searches.map(search => Number(search.id.slice('search-'.length))))
     focus.value = saved.focus
+    trackPlacements.value = { ...saved.trackPlacements }
     return searches.value.length > 0
   }
 
@@ -241,6 +250,7 @@ export function useWorkspace(getProvider: () => BGCViewerAPIProvider | null, opt
   return {
     searches,
     focus,
+    trackPlacements,
     focusedSearch: computed(() => findSearch(focus.value)),
     findSearch,
     addSearch,

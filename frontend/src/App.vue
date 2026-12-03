@@ -128,6 +128,8 @@
               :items="multiItems"
               :item-kind="multiKind"
               :inspected-key="inspectedKey"
+              :placements="trackPlacements"
+              @update:placements="trackPlacements = $event"
               @inspect="inspectItem"
               @error="handleViewerError"
             />
@@ -503,12 +505,27 @@ export default {
       viewingWindows.value = [...new Set(entries.map(entry => entry.windowId))]
       if (entries.length === 0) {
         clearViewer()
+        forgetTrackPlacements()
         return
       }
       // The same region selected in two windows is compared once
       const items = [...new Map(entries.map(itemOf).filter(Boolean).map(item => [item.key, item])).values()]
       if (entries.length === 1 || items.length < 2) showEntry(entries[0])
       else showItems(items)
+      forgetTrackPlacements()
+    }
+
+    // How the compared items' tracks were shifted and reversed is kept with the selection:
+    // items no longer compared are placed as they come again. Those of the saved external
+    // selection are kept until it is back or let go.
+    const forgetTrackPlacements = () => {
+      const kept = new Set([
+        ...multiItems.value.map(item => item.key),
+        ...(pendingExternalSelection?.keys ?? [])
+      ])
+      const placements = workspace.trackPlacements.value
+      if (Object.keys(placements).every(key => kept.has(key))) return
+      workspace.trackPlacements.value = Object.fromEntries(Object.entries(placements).filter(([key]) => kept.has(key)))
     }
 
     // Change one window's selection. A selection that replaces the others, or one that
@@ -716,6 +733,7 @@ export default {
       isLoadingFiles,
       needsPreprocessing,
       workspace,
+      trackPlacements: workspace.trackPlacements,
       windows,
       focusedWindowId,
       viewerFocused,

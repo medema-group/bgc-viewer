@@ -1,7 +1,8 @@
 // Tracks of the multi view: one per selected region or protocluster, each shifted to
 // start at position 0, so items from different records line up at their starts. A track
-// shows the item's genes, or its genes in grey with their Pfam domains on top.
-import type { AnnotationData, DrawingPrimitive, TrackData, TrackViewerData } from '@/TrackViewer'
+// shows the item's genes, or its genes in grey with their Pfam domains on top. The user
+// can shift tracks further and reverse them (see TrackPlacement), by item key.
+import type { AnnotationData, DrawingPrimitive, TrackData, TrackPlacement, TrackViewerData } from '@/TrackViewer'
 import type { Feature, PfamColorMap } from './dataProviders/types'
 import type { MultiViewItem } from './searchNavigation'
 import { parseLocation } from '@/utils/location'
@@ -29,6 +30,38 @@ export const rangeKey = (item: Pick<MultiViewItem, 'entryId' | 'start' | 'end'>)
   `${item.entryId}:${item.start}-${item.end}`
 
 export const itemLength = (item: MultiViewItem) => item.end - item.start
+
+/** How the user placed the tracks of compared items, by item key. */
+export type MultiViewPlacements = Record<string, TrackPlacement>
+
+/** Whether a saved value is a track placement, of a shift, a reversal or both. */
+export function isTrackPlacement(value: unknown): value is TrackPlacement {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const { offset, reversed } = value as Record<string, unknown>
+  return (offset === undefined || (typeof offset === 'number' && Number.isFinite(offset)))
+    && (reversed === undefined || typeof reversed === 'boolean')
+}
+
+/** The placements of a saved value that are track placements. */
+export function parseMultiViewPlacements(value: unknown): MultiViewPlacements {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(Object.entries(value).filter(([, placement]) => isTrackPlacement(placement)))
+}
+
+/**
+ * The extent the items span as placed: from 0 to the end of the longest item, and further
+ * where tracks were shifted beyond.
+ */
+export function placedExtent(items: MultiViewItem[], placements: MultiViewPlacements = {}): [number, number] {
+  let low = 0
+  let high = 1
+  items.forEach(item => {
+    const offset = placements[item.key]?.offset ?? 0
+    low = Math.min(low, offset)
+    high = Math.max(high, offset + itemLength(item))
+  })
+  return [low, high]
+}
 
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`)
@@ -157,7 +190,8 @@ export function buildMultiViewData(
 
   items.forEach(item => {
     const trackId = item.key
-    tracks.push({ id: trackId, label: item.label })
+    // Reversed, a track is mirrored in the item's extent, whether its genes are there yet or not
+    tracks.push({ id: trackId, label: item.label, extent: [0, itemLength(item)] })
     primitives.push({
       id: `${trackId}:baseline`,
       trackId,

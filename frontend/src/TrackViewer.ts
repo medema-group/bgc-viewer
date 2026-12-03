@@ -11,7 +11,13 @@ export type TrackData = {
   id: string;
   label: string;
   height?: number; // Optional per-track height, falls back to config.trackHeight
+  // The span the track is mirrored in when reversed; by default that of its annotations and primitives
+  extent?: [number, number];
 }
+
+// Where a track is placed along the axis: shifted by an offset, and mirrored within its extent
+// when reversed. The offset is applied after the mirroring.
+export type TrackPlacement = { offset?: number; reversed?: boolean };
 
 export type AnnotationType = 'arrow' | 'box' | 'circle' | 'triangle' | 'pin';
 
@@ -124,6 +130,14 @@ export interface TrackViewerConfig {
   // Label modes chosen for tracks by id; other tracks show labels as their annotations ask
   trackLabelModes?: Record<string, TrackLabelMode>;
   onTrackLabelModesChange?: (modes: Record<string, TrackLabelMode>) => void;
+  // Ctrl/Cmd-dragging a track shifts it along the axis, e.g. to line it up with the others
+  shiftTracks?: boolean;
+  // A track's menu reverses its direction, mirroring it within its extent
+  reverseTracks?: boolean;
+  // Placements of tracks by id, as shifted and reversed before
+  trackPlacements?: Record<string, TrackPlacement>;
+  // Called when a track is shifted or reversed, with the placements of all tracks that have one
+  onTrackPlacementsChange?: (placements: Record<string, TrackPlacement>) => void;
 }
 
 
@@ -158,6 +172,12 @@ export class TrackViewer {
   private trackOrder: string[];
   // The label modes the user chose per track, overriding those of its annotations
   private trackLabelModes: Map<string, TrackLabelMode>;
+  // Where tracks are shifted to and whether they are reversed, of the tracks that are
+  private trackPlacements: Map<string, TrackPlacement>;
+  // The extents tracks are mirrored in, worked out when needed; cleared as the data changes
+  private trackExtents = new Map<string, [number, number]>();
+  // A track being shifted along the axis with Ctrl/Cmd-drag
+  private trackShift: { id: string; startX: number; startOffset: number; moved: boolean } | null = null;
   // A track being dragged by its label to another place
   private trackDrag: {
     id: string;
@@ -169,6 +189,8 @@ export class TrackViewer {
     index: number;
     active: boolean;
   } | null = null;
+  private static readonly REVERSED_ICON_SIZE = 10; // Width and height of the mark after a reversed track's label
+  private static readonly REVERSED_ICON_GAP = 4; // Room between a reversed track's label and its mark
   private static readonly TRACK_DRAG_THRESHOLD = 4; // Pixels a label moves before it is dragged
   private static readonly HANDLE_HOVER_FILL = 'rgba(0, 0, 0, 0.04)';
   private static readonly HANDLE_DRAG_FILL = 'rgba(25, 118, 210, 0.12)';
@@ -233,10 +255,15 @@ export class TrackViewer {
       trackOrder: config.trackOrder || [],
       onTrackOrderChange: config.onTrackOrderChange || (() => {}),
       trackLabelModes: config.trackLabelModes || {},
-      onTrackLabelModesChange: config.onTrackLabelModesChange || (() => {})
+      onTrackLabelModesChange: config.onTrackLabelModesChange || (() => {}),
+      shiftTracks: config.shiftTracks ?? false,
+      reverseTracks: config.reverseTracks ?? false,
+      trackPlacements: config.trackPlacements || {},
+      onTrackPlacementsChange: config.onTrackPlacementsChange || (() => {})
     };
     this.trackOrder = [...this.config.trackOrder];
     this.trackLabelModes = new Map(Object.entries(this.config.trackLabelModes));
+    this.trackPlacements = TrackViewer.placementMap(this.config.trackPlacements);
 
     // Store the original left margin as minimum
     this.originalLeftMargin = this.config.margin.left;
@@ -398,7 +425,9 @@ export class TrackViewer {
         if (event.type === 'wheel') {
           return event.ctrlKey || event.metaKey;
         }
-        // Ctrl+click is a right click on macOS, which opens the track menu
+        // Ctrl+click is a right click on macOS, which opens the track menu; Ctrl/Cmd-drag
+        // shifts a track when tracks can be shifted
+        if (this.config.shiftTracks && event.metaKey) return false;
         return !event.ctrlKey && !event.button;
       })
       .wheelDelta((event: WheelEvent) => {
@@ -432,6 +461,8 @@ export class TrackViewer {
     // This allows individual elements to handle their own mouse events
     this.svg.call(this.zoom);
 
+    this.initializeTrackShift();
+
     // Create a background rect for empty areas to still capture zoom events
     this.clippedChart
       .insert('rect', ':first-child')
@@ -460,7 +491,10 @@ export class TrackViewer {
           { type: 'separator' },
           { label: 'Show track labels', action: () => this.toggleTrackLabels(), checked: () => this.showTrackLabels },
           { label: 'Hide empty tracks', action: () => this.toggleHideEmptyTracks(), checked: () => this.hideEmptyTracks },
-          ...(this.trackOrder.length > 0 ? [{ label: 'Reset track order', action: () => this.setTrackOrder([]) }] : [])
+          ...(this.trackOrder.length > 0 ? [{ label: 'Reset track order', action: () => this.setTrackOrder([]) }] : []),
+          ...(this.trackPlacements.size > 0
+            ? [{ label: 'Reset track shifts and directions', action: () => this.resetTrackPlacements() }]
+            : [])
         ];
       }
     });
@@ -475,6 +509,18 @@ export class TrackViewer {
       .map(annotation => annotation.showLabel || 'hover'));
     const ownMode = ownModes.size === 1 ? TRACK_LABEL_MODES.find(({ mode }) => ownModes.has(mode)) : undefined;
     const extraItems = this.config.trackMenuItems(track);
+    const placement = this.trackPlacements.get(track.id);
+    const placementItems: MenuItem[] = [
+      ...(this.config.reverseTracks ? [{
+        label: 'Reverse direction',
+        checked: () => Boolean(this.trackPlacements.get(track.id)?.reversed),
+        action: () => this.setTrackPlacement(track.id, { ...this.trackPlacements.get(track.id), reversed: !this.trackPlacements.get(track.id)?.reversed })
+      }] : []),
+      ...(this.config.shiftTracks && placement?.offset ? [{
+        label: 'Reset shift',
+        action: () => this.setTrackPlacement(track.id, { ...this.trackPlacements.get(track.id), offset: 0 })
+      }] : [])
+    ];
 
     return [
       { type: 'header', label: track.label },
@@ -494,6 +540,7 @@ export class TrackViewer {
           }))
         ]
       },
+      ...placementItems,
       ...(extraItems.length > 0 ? [{ type: 'separator' as const }, ...extraItems] : [])
     ];
   }
@@ -804,7 +851,10 @@ export class TrackViewer {
     }
     const [start, end] = this.getCurrentDomain();
     const filled = new Set(this.data.annotations
-      .filter(annotation => annotation.end >= start && annotation.start <= end)
+      .filter(annotation => {
+        const [placedStart, placedEnd] = this.placeSpan(annotation.trackId, annotation.start, annotation.end);
+        return placedEnd >= start && placedStart <= end;
+      })
       .map(annotation => annotation.trackId));
     return this.data.tracks.filter(track => filled.has(track.id));
   }
@@ -942,6 +992,7 @@ export class TrackViewer {
       .attr('dy', '0.35em')
       .attr('text-anchor', 'end')
       .text((d: TrackData) => d.label);
+    this.markPlacedLabels();
 
     this.applyTrackLayout(true);
   }
@@ -1146,8 +1197,9 @@ export class TrackViewer {
     labelsData?: Array<{ annotation: AnnotationData; trackData: TrackData; x: number; y: number; width: number; height: number; trackY: number }>,
     trackY: number = 0
   ): void {
-    const x = xScale(annotation.start);
-    const width = Math.max(1, xScale(annotation.end) - xScale(annotation.start));
+    const [start, end] = this.placeSpan(annotation.trackId, annotation.start, annotation.end);
+    const x = xScale(start);
+    const width = Math.max(1, xScale(end) - xScale(start));
     
     const trackHeight = this.getTrackHeight(trackData);
     
@@ -1166,7 +1218,7 @@ export class TrackViewer {
 
     switch (annotation.type) {
       case 'arrow':
-        element = this.renderArrow(container, x, y, width, height, annotation.direction);
+        element = this.renderArrow(container, x, y, width, height, this.placeDirection(annotation.trackId, annotation.direction));
         break;
       case 'circle':
         element = this.renderCircle(container, x, y, height);
@@ -1277,9 +1329,162 @@ export class TrackViewer {
     if (!zoomOnDoubleClick) return;
 
     this.lastAnnotationDoubleClickTime = now;
-    const length = annotation.end - annotation.start;
-    const margin = length * (1 - TrackViewer.ZOOM_TO_ANNOTATION_FILL) / 2 / TrackViewer.ZOOM_TO_ANNOTATION_FILL;
-    this.zoomTo(annotation.start - margin, annotation.end + margin);
+    const [start, end] = this.placeSpan(annotation.trackId, annotation.start, annotation.end);
+    const margin = (end - start) * (1 - TrackViewer.ZOOM_TO_ANNOTATION_FILL) / 2 / TrackViewer.ZOOM_TO_ANNOTATION_FILL;
+    this.zoomTo(start - margin, end + margin);
+  }
+
+  // The extent a track is mirrored in when reversed: its own, or that of its content
+  private trackExtent(trackId: string): [number, number] {
+    const known = this.trackExtents.get(trackId);
+    if (known) return known;
+    const track = this.data.tracks.find(candidate => candidate.id === trackId);
+    let extent = track?.extent;
+    if (!extent) {
+      const ends = [
+        ...this.data.annotations.filter(annotation => annotation.trackId === trackId)
+          .flatMap(annotation => [annotation.start, annotation.end]),
+        ...(this.data.primitives || []).filter(primitive => primitive.trackId === trackId)
+          .flatMap(primitive => [primitive.start, primitive.end])
+          .filter((position): position is number => position !== undefined)
+      ];
+      extent = ends.length > 0 ? [Math.min(...ends), Math.max(...ends)] : [0, 0];
+    }
+    this.trackExtents.set(trackId, extent);
+    return extent;
+  }
+
+  // Where a span of a track is drawn: mirrored in the track's extent when it is reversed,
+  // then shifted by its offset. Infinite ends, of primitives open at an end, stay infinite.
+  private placeSpan(trackId: string, start: number, end: number): [number, number] {
+    const placement = this.trackPlacements.get(trackId);
+    if (!placement) return [start, end];
+    const offset = placement.offset ?? 0;
+    if (!placement.reversed) return [start + offset, end + offset];
+    const [low, high] = this.trackExtent(trackId);
+    return [low + high - end + offset, low + high - start + offset];
+  }
+
+  // The direction an arrow points in, turned around on a reversed track
+  private placeDirection(trackId: string, direction?: 'left' | 'right'): 'left' | 'right' | undefined {
+    if (!direction || !this.trackPlacements.get(trackId)?.reversed) return direction;
+    return direction === 'left' ? 'right' : 'left';
+  }
+
+  // Where a primitive is drawn from and to; an open end reaches the edge of the chart
+  private primitiveX(primitive: DrawingPrimitive, xScale: ScaleLinear<number, number>): [number, number] {
+    const range = xScale.range();
+    const [start, end] = this.placeSpan(primitive.trackId, primitive.start ?? -Infinity, primitive.end ?? Infinity);
+    return [
+      Number.isFinite(start) ? xScale(start) : range[0],
+      Number.isFinite(end) ? xScale(end) : range[1]
+    ];
+  }
+
+  // Ctrl/Cmd-dragging a track shifts it along the axis. The drag starts on the chart, on
+  // the track's content or the background around it, before the zoom would pan instead.
+  private initializeTrackShift(): void {
+    if (!this.config.shiftTracks) return;
+    this.clippedChart.call(
+      (d3.drag() as any)
+        .container(() => this.chart.node()!)
+        .filter((event: any) => (event.ctrlKey || event.metaKey) && !event.button
+          && this.trackAt(d3.pointer(event, this.chart.node())[1]) !== undefined)
+        .on('start', (event: any) => this.startTrackShift(event.x, event.y))
+        .on('drag', (event: any) => this.shiftTrack(event.x))
+        .on('end', () => this.endTrackShift())
+    );
+  }
+
+  private startTrackShift(x: number, y: number): void {
+    const track = this.trackAt(y);
+    if (!track) return;
+    this.trackShift = { id: track.id, startX: x, startOffset: this.trackPlacements.get(track.id)?.offset ?? 0, moved: false };
+  }
+
+  // Shift the track by as much of the domain as the pointer moved over, at the current zoom
+  private shiftTrack(x: number): void {
+    const shift = this.trackShift;
+    if (!shift) return;
+    if (!shift.moved) {
+      shift.moved = true;
+      this.isDragging = true;
+      this.hideTooltip();
+      this.svg.classed('track-shifting', true).style('cursor', 'ew-resize');
+    }
+    const xz = this.currentTransform.rescaleX(this.x);
+    const offset = Math.round(shift.startOffset + xz.invert(x) - xz.invert(shift.startX));
+    this.placeTrack(shift.id, { ...this.trackPlacements.get(shift.id), offset });
+    this.drawTracks();
+  }
+
+  private endTrackShift(): void {
+    const shift = this.trackShift;
+    this.trackShift = null;
+    if (!shift?.moved) return;
+    this.isDragging = false;
+    this.svg.classed('track-shifting', false).style('cursor', '');
+    this.config.onTrackPlacementsChange(this.getTrackPlacements());
+  }
+
+  // Keep a track's placement, or forget it when it leaves the track as it is
+  private placeTrack(trackId: string, placement: TrackPlacement | null): void {
+    const wasReversed = Boolean(this.trackPlacements.get(trackId)?.reversed);
+    const normal = TrackViewer.normalPlacement(placement);
+    if (normal) this.trackPlacements.set(trackId, normal);
+    else this.trackPlacements.delete(trackId);
+    this.markPlacedLabels();
+    // The mark of a reversed track takes room in the label column
+    if (Boolean(normal?.reversed) !== wasReversed) this.updateMarginAndLayout();
+  }
+
+  // The labels of shifted and reversed tracks are marked with classes, e.g. to style them,
+  // and those of reversed tracks with an icon after them: two arrows, pointing either way
+  private markPlacedLabels(): void {
+    if (!this.labelGroups) return;
+    const reversed = (d: TrackData) => Boolean(this.trackPlacements.get(d.id)?.reversed);
+    const size = TrackViewer.REVERSED_ICON_SIZE;
+    this.labelGroups
+      .classed('shifted', (d: TrackData) => Boolean(this.trackPlacements.get(d.id)?.offset))
+      .classed('reversed', reversed);
+    this.labelGroups.select('.track-label')
+      .attr('x', (d: TrackData) => reversed(d) ? -10 - size - TrackViewer.REVERSED_ICON_GAP : -10);
+
+    const icons = this.labelGroups
+      .selectAll<SVGGElement, TrackData>('.track-reversed-icon')
+      .data((d: TrackData) => reversed(d) ? [d] : [])
+      .join(enter => {
+        const icon = enter.append('g').attr('class', 'track-reversed-icon');
+        icon.append('title').text('Reversed');
+        // A transparent square, so the title shows anywhere on the icon
+        icon.append('rect').attr('width', size).attr('height', size).style('fill', 'transparent');
+        icon.append('path')
+          .attr('d', 'M0.5 3H9M7 1L9 3L7 5M9.5 7H1M3 5L1 7L3 9')
+          .style('fill', 'none')
+          .style('stroke', 'currentColor')
+          .style('stroke-width', 1.2)
+          .style('stroke-linecap', 'round')
+          .style('stroke-linejoin', 'round');
+        return icon;
+      });
+    icons.attr('transform', (d: TrackData) => `translate(${-10 - size}, ${(this.getTrackHeight(d) - size) / 2})`);
+  }
+
+  // A placement with only what changes the track: none when it leaves the track as it is
+  private static normalPlacement(placement: TrackPlacement | null | undefined): TrackPlacement | null {
+    const offset = Number.isFinite(placement?.offset) ? placement!.offset! : 0;
+    const reversed = placement?.reversed === true;
+    if (offset === 0 && !reversed) return null;
+    return { ...(offset !== 0 ? { offset } : {}), ...(reversed ? { reversed } : {}) };
+  }
+
+  private static placementMap(placements: Record<string, TrackPlacement>): Map<string, TrackPlacement> {
+    const map = new Map<string, TrackPlacement>();
+    Object.entries(placements).forEach(([id, placement]) => {
+      const normal = TrackViewer.normalPlacement(placement);
+      if (normal) map.set(id, normal);
+    });
+    return map;
   }
 
   private renderPrimitive(
@@ -1331,29 +1536,7 @@ export class TrackViewer {
     xScale: ScaleLinear<number, number>,
     trackHeight: number
   ): Selection<SVGLineElement, unknown, null, undefined> {
-    // If start is undefined, use the left edge of the chart
-    // If end is undefined, use the right edge of the chart
-    const range = xScale.range();
-    
-    let x1: number, x2: number;
-    
-    if (primitive.start !== undefined && primitive.end !== undefined) {
-      // Both start and end defined - use them
-      x1 = xScale(primitive.start);
-      x2 = xScale(primitive.end);
-    } else if (primitive.start !== undefined && primitive.end === undefined) {
-      // Only start defined - from start to end of visible range
-      x1 = xScale(primitive.start);
-      x2 = range[1]; // Right edge of chart
-    } else if (primitive.start === undefined && primitive.end !== undefined) {
-      // Only end defined - from start of visible range to end
-      x1 = range[0]; // Left edge of chart
-      x2 = xScale(primitive.end);
-    } else {
-      // Neither start nor end defined - span entire visible range
-      x1 = range[0]; // Left edge of chart
-      x2 = range[1]; // Right edge of chart
-    }
+    const [x1, x2] = this.primitiveX(primitive, xScale);
 
     const y = trackHeight - (primitive.fy !== undefined ? primitive.fy * trackHeight : trackHeight / 2); // Use custom fy or center of track
 
@@ -1376,29 +1559,7 @@ export class TrackViewer {
     xScale: ScaleLinear<number, number>,
     trackHeight: number
   ): Selection<SVGRectElement, unknown, null, undefined> {
-    // If start is undefined, use the left edge of the chart
-    // If end is undefined, use the right edge of the chart
-    const range = xScale.range();
-    
-    let x1: number, x2: number;
-    
-    if (primitive.start !== undefined && primitive.end !== undefined) {
-      // Both start and end defined - use them
-      x1 = xScale(primitive.start);
-      x2 = xScale(primitive.end);
-    } else if (primitive.start !== undefined && primitive.end === undefined) {
-      // Only start defined - from start to end of visible range
-      x1 = xScale(primitive.start);
-      x2 = range[1]; // Right edge of chart
-    } else if (primitive.start === undefined && primitive.end !== undefined) {
-      // Only end defined - from start of visible range to end
-      x1 = range[0]; // Left edge of chart
-      x2 = xScale(primitive.end);
-    } else {
-      // Neither start nor end defined - span entire visible range
-      x1 = range[0]; // Left edge of chart
-      x2 = range[1]; // Right edge of chart
-    }
+    const [x1, x2] = this.primitiveX(primitive, xScale);
 
     return container
       .append('rect')
@@ -1755,30 +1916,33 @@ export class TrackViewer {
 
     let maxWidth = 0;
     this.data.tracks.forEach(track => {
-      tempText.text(track.label);
-      const textNode = tempText.node() as SVGTextElement;
-      
-      // Fallback for environments where getBBox is not available (like jsdom)
-      if (textNode && typeof textNode.getBBox === 'function') {
-        try {
-          const bbox = textNode.getBBox();
-          maxWidth = Math.max(maxWidth, bbox.width);
-        } catch (error) {
-          // Fallback to rough estimation: 8px per character
-          maxWidth = Math.max(maxWidth, track.label.length * 8);
-        }
-      } else {
-        // Fallback to rough estimation: 8px per character
-        maxWidth = Math.max(maxWidth, track.label.length * 8);
-      }
+      // The label of a reversed track has an icon after it
+      const iconWidth = this.trackPlacements.get(track.id)?.reversed
+        ? TrackViewer.REVERSED_ICON_SIZE + TrackViewer.REVERSED_ICON_GAP
+        : 0;
+      maxWidth = Math.max(maxWidth, iconWidth + this.measureLabel(tempText, track.label));
     });
 
     // Remove the temporary text element
     tempText.remove();
 
     // Add some padding (10px for spacing from edge + 10px for spacing from chart)
-    const requiredMargin = Math.max(this.originalLeftMargin, maxWidth + 20);
-    return requiredMargin;
+    return Math.max(this.originalLeftMargin, maxWidth + 20);
+  }
+
+  // The width of a track label, in a hidden text element of the labels' class
+  private measureLabel(tempText: Selection<SVGTextElement, unknown, null, undefined>, label: string): number {
+    tempText.text(label);
+    const textNode = tempText.node() as SVGTextElement;
+    // Fallback for environments where getBBox is not available (like jsdom): about 8px per character
+    if (textNode && typeof textNode.getBBox === 'function') {
+      try {
+        return textNode.getBBox().width;
+      } catch (error) {
+        return label.length * 8;
+      }
+    }
+    return label.length * 8;
   }
 
   private updateMarginAndLayout(): void {
@@ -1793,6 +1957,7 @@ export class TrackViewer {
 
   // Public API methods
   public setData(data: TrackViewerData): void {
+    this.trackExtents.clear();
     this.sourceTracks = [...data.tracks];
     this.data = {
       tracks: orderTracks(this.sourceTracks, this.trackOrder),
@@ -1805,6 +1970,7 @@ export class TrackViewer {
   }
 
   public addTrack(track: TrackData, annotations?: AnnotationData[], primitives?: DrawingPrimitive[]): void {
+    this.trackExtents.clear();
     this.sourceTracks.push(track);
     this.data.tracks = orderTracks(this.sourceTracks, this.trackOrder);
     if (annotations) {
@@ -1822,6 +1988,7 @@ export class TrackViewer {
   }
 
   public removeTrack(trackId: string): void {
+    this.trackExtents.clear();
     this.sourceTracks = this.sourceTracks.filter(track => track.id !== trackId);
     this.data.tracks = this.data.tracks.filter(track => track.id !== trackId);
     this.data.annotations = this.data.annotations.filter(annotation => annotation.trackId !== trackId);
@@ -1832,16 +1999,19 @@ export class TrackViewer {
   }
 
   public addAnnotation(annotation: AnnotationData): void {
+    this.trackExtents.clear();
     this.data.annotations.push(annotation);
     this.drawTracks();
   }
 
   public removeAnnotation(annotationId: string): void {
+    this.trackExtents.clear();
     this.data.annotations = this.data.annotations.filter(annotation => annotation.id !== annotationId);
     this.drawTracks();
   }
 
   public addPrimitive(primitive: DrawingPrimitive): void {
+    this.trackExtents.clear();
     if (!this.data.primitives) {
       this.data.primitives = [];
     }
@@ -1850,6 +2020,7 @@ export class TrackViewer {
   }
 
   public removePrimitive(primitiveId: string): void {
+    this.trackExtents.clear();
     if (this.data.primitives) {
       this.data.primitives = this.data.primitives.filter(primitive => primitive.id !== primitiveId);
       this.drawTracks();
@@ -1872,6 +2043,30 @@ export class TrackViewer {
 
   public getTrackLabelModes(): Record<string, TrackLabelMode> {
     return Object.fromEntries(this.trackLabelModes);
+  }
+
+  // Shift or reverse a track, or place it as given with null
+  public setTrackPlacement(trackId: string, placement: TrackPlacement | null): void {
+    this.placeTrack(trackId, placement);
+    this.drawTracks();
+    this.config.onTrackPlacementsChange(this.getTrackPlacements());
+  }
+
+  // Place all tracks anew, as shifted and reversed elsewhere; tracks left out are placed as given
+  public setTrackPlacements(placements: Record<string, TrackPlacement>): void {
+    this.trackPlacements = TrackViewer.placementMap(placements);
+    this.markPlacedLabels();
+    this.updateMarginAndLayout();
+    this.drawTracks();
+  }
+
+  public getTrackPlacements(): Record<string, TrackPlacement> {
+    return Object.fromEntries([...this.trackPlacements].map(([id, placement]) => [id, { ...placement }]));
+  }
+
+  private resetTrackPlacements(): void {
+    this.setTrackPlacements({});
+    this.config.onTrackPlacementsChange({});
   }
 
   // Move a shown track up (-1) or down (1) past the shown tracks next to it
@@ -1921,6 +2116,16 @@ export class TrackViewer {
     this.config.domain = domain;
     this.x.domain(domain);
     this.drawTracks();
+  }
+
+  // Change the domain, e.g. as tracks are shifted beyond it, while showing the same range
+  // as before, as far as it is in the new domain
+  public setDomain(domain: [number, number]): void {
+    const shown = this.getCurrentDomain();
+    this.config.domain = domain;
+    this.x.domain(domain);
+    this.zoomTarget = null;
+    this.svg.call(this.zoom.transform, this.transformForDomain(shown));
   }
 
   public zoomTo(start: number, end: number, duration: number = 750): void {
