@@ -681,8 +681,12 @@ def _parse_feature_ranges(body) -> tuple[list[dict], set[str] | None, set[str]]:
         start, end = item.get("start"), item.get("end")
         if not isinstance(entry_id, str) or ":" not in entry_id:
             raise ValueError(f"Range {index} needs an 'entry_id' of the form 'filename:record_id'")
-        # bool is an int subclass, but not a position
-        if any(not isinstance(value, int) or isinstance(value, bool) for value in (start, end)):
+        # bool is an int subclass, but not a position. Checked one by one, so the type
+        # checker knows both are ints after
+        if (
+            not isinstance(start, int) or isinstance(start, bool)
+            or not isinstance(end, int) or isinstance(end, bool)
+        ):
             raise ValueError(f"Range {index} needs integer 'start' and 'end'")
         if start < 0 or end < start:
             raise ValueError(f"Range {index} must have 0 <= start <= end")
