@@ -4,6 +4,17 @@
       <table>
         <thead>
           <tr>
+            <th v-if="multiSelect" scope="col" class="pick">
+              <input
+                type="checkbox"
+                :checked="shownState === 'all'"
+                :indeterminate="shownState === 'some'"
+                :disabled="response.hits.length === 0"
+                :title="shownState === 'all' ? 'Deselect the results on this page' : 'Select the results on this page'"
+                aria-label="Select the results on this page"
+                @change="toggleShown"
+              >
+            </th>
             <th
               v-for="column in columns"
               :key="column.key"
@@ -27,13 +38,28 @@
         </thead>
         <tbody>
           <tr
-            v-for="hit in response.hits"
+            v-for="(hit, index) in response.hits"
             :key="hitKey(hit)"
             :class="{ selected: isSelected(hit) }"
+            :aria-selected="isSelected(hit)"
             tabindex="0"
-            @click="emit('select', hit)"
-            @keydown.enter="emit('select', hit)"
+            @click="handleRowClick(hit, index, $event)"
+            @keydown.enter="selectOnly(hit, index)"
+            @keydown.space.prevent="handleSpace(hit, index)"
           >
+            <td
+              v-if="multiSelect"
+              class="pick"
+              @click.stop.self="handleCheckboxCellClick(hit, index, $event)"
+            >
+              <input
+                type="checkbox"
+                :checked="isSelected(hit)"
+                :aria-label="`Select ${columns[0].value(hit)} ${columns[1].value(hit)}`"
+                tabindex="-1"
+                @click="handleCheckboxClick(hit, index, $event)"
+              >
+            </td>
             <td
               v-for="column in columns"
               :key="column.key"
@@ -44,7 +70,7 @@
             </td>
           </tr>
           <tr v-if="response.hits.length === 0">
-            <td :colspan="columns.length" class="empty">No {{ level }}s match this search.</td>
+            <td :colspan="columns.length + (multiSelect ? 1 : 0)" class="empty">No {{ level }}s match this search.</td>
           </tr>
         </tbody>
       </table>
@@ -82,7 +108,8 @@ import type {
   SearchResponse,
   SearchSort
 } from '@/services/dataProviders/types'
-import type { SearchHit } from '@/services/searchNavigation'
+import { canMultiSelect, type SearchHit } from '@/services/searchNavigation'
+import { useRowSelection, type SelectOptions } from '@/composables/useRowSelection'
 import { formatKilobases } from '@/utils/format'
 
 interface Column {
@@ -101,14 +128,16 @@ const props = withDefaults(defineProps<{
   sort: SearchSort | null
   /** Fields hits can be sorted by, from the search schema. */
   sortableFields: string[]
-  selectedHit: SearchHit | null
+  /** The selected hits, in the order they were selected; may include hits of other pages. */
+  selectedHits: SearchHit[]
   loading?: boolean
 }>(), {
   loading: false
 })
 
 const emit = defineEmits<{
-  (event: 'select', hit: SearchHit): void
+  /** The new selection, in the order the hits were selected, and whether it replaces other lists' selections. */
+  (event: 'select', hits: SearchHit[], options: SelectOptions): void
   (event: 'page', page: number): void
   (event: 'sort', sort: SearchSort | null): void
 }>()
@@ -206,9 +235,26 @@ function hitKey(hit: SearchHit) {
   return props.level === 'protocluster' ? `${key}:${protocluster(hit).protocluster_number}` : key
 }
 
-function isSelected(hit: SearchHit) {
-  return props.selectedHit !== null && hitKey(hit) === hitKey(props.selectedHit)
-}
+// Selection: a click selects one hit; at the levels whose hits can be compared,
+// the checkboxes, Ctrl/Cmd-click and Space add or remove one, and Shift-click adds
+// the hits from the last one clicked on this page. See useRowSelection.
+const {
+  multi: multiSelect,
+  isSelected,
+  selectOnly,
+  handleRowClick,
+  handleSpace,
+  handleCheckboxClick,
+  handleCheckboxCellClick,
+  shownState,
+  toggleShown
+} = useRowSelection<SearchHit>({
+  rows: () => props.response.hits,
+  selected: () => props.selectedHits,
+  keyOf: hitKey,
+  multi: () => canMultiSelect(props.level),
+  select: (hits, options) => emit('select', hits, options)
+})
 </script>
 
 <style scoped>
@@ -280,6 +326,17 @@ td {
   width: 1%;
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+.pick {
+  width: 1%;
+  padding-right: 0;
+}
+
+.pick input {
+  display: block;
+  margin: 0;
+  cursor: pointer;
 }
 
 td.file {

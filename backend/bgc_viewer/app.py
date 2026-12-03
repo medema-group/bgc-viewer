@@ -201,6 +201,61 @@ def load_cached_entry(entry_id: str, db_path: str, data_dir: str, build_id: str)
     return load_specific_record(str(file_path), record_id, data_dir, db_path)
 
 
+class RecordSourceError(Exception):
+    """Why records cannot be loaded, with the HTTP status to answer with."""
+
+    def __init__(self, message: str, status: int):
+        super().__init__(message)
+        self.status = status
+
+
+def current_record_source() -> tuple[str, str, str]:
+    """The database, data root and build id that records are loaded from.
+
+    In public mode these are fixed; in local mode they come from the database
+    selected in the session and its metadata.
+
+    Raises:
+        RecordSourceError: when no usable database is selected
+    """
+    if PUBLIC_MODE:
+        db_path = get_public_database_path()
+        return db_path, PUBLIC_DATA_ROOT, record_cache_build_id(db_path)
+
+    db_path = session.get("current_database_path")
+    if not db_path:
+        raise RecordSourceError("No database selected. Please select a database first.", 400)
+    if not Path(db_path).exists():
+        raise RecordSourceError(f"Database file does not exist: {db_path}", 404)
+    try:
+        db_info = get_database_info(db_path)
+    except Exception as e:
+        raise RecordSourceError(f"Invalid data_root in database metadata: {str(e)}", 500)
+    if "error" in db_info:
+        raise RecordSourceError(f"Failed to read database metadata: {db_info.get('error')}", 500)
+    data_root = db_info.get("data_root")
+    if not data_root:
+        raise RecordSourceError("Database metadata missing data_root", 500)
+    return db_path, data_root, record_cache_build_id(db_path, db_info)
+
+
+def record_file_path(data_root: str, filename: str) -> Path:
+    """The data file of an entry, which in public mode must lie in the data root.
+
+    Raises:
+        RecordSourceError: when the file is outside the data root or missing
+    """
+    file_path = Path(data_root) / filename
+    if PUBLIC_MODE:
+        try:
+            file_path.resolve().relative_to(Path(data_root).resolve())
+        except ValueError:
+            raise RecordSourceError("Access denied: File must be within the data root folder", 403)
+    if not file_path.exists():
+        raise RecordSourceError(f"File {filename} not found in database folder", 404)
+    return file_path
+
+
 def get_current_entry_data():
     """
     Get the currently loaded AntiSMASH data for the current session.
@@ -212,30 +267,10 @@ def get_current_entry_data():
     if not entry_id:
         return None, None
 
-    # Determine database path and data root based on mode
-    if PUBLIC_MODE:
-        db_path = get_public_database_path()
-        data_root = PUBLIC_DATA_ROOT
-        build_id = record_cache_build_id(db_path)
-    else:
-        # In LOCAL_MODE, get from session
-        db_path = session.get("current_database_path")
-        if not db_path:
-            return None, None
-
-        # Load data_root from database metadata
-        try:
-            db_info = get_database_info(db_path)
-            if "error" in db_info:
-                return None, None
-            data_root = db_info.get("data_root")
-            if not data_root:
-                # data_root is required
-                return None, None
-        except Exception:
-            # If we can't read metadata, we can't proceed
-            return None, None
-        build_id = record_cache_build_id(db_path, db_info)
+    try:
+        db_path, data_root, build_id = current_record_source()
+    except RecordSourceError:
+        return None, None
 
     # Load from cache (keyed by db_path and build generation so a rebuild of
     # the same path cannot serve stale record data)
@@ -479,79 +514,13 @@ def load_database_entry():
 
         filename, record_id = entry_id.split(":", 1)
 
-        # Determine the database path and data root based on mode
-        if PUBLIC_MODE:
-            db_path = get_public_database_path()
-            data_root = PUBLIC_DATA_ROOT
-            build_id = record_cache_build_id(db_path)
-        else:
-            # In LOCAL_MODE, use session database path
-            db_path_str = session.get("current_database_path")
-            if not db_path_str:
-                return (
-                    jsonify(
-                        {
-                            "error": "No database selected. Please select a database first."
-                        }
-                    ),
-                    400,
-                )
-            db_path = db_path_str
-            if not Path(db_path).exists():
-                return (
-                    jsonify({"error": f"Database file does not exist: {db_path_str}"}),
-                    404,
-                )
-
-            # Get data_root from database metadata
-            try:
-                db_info = get_database_info(db_path)
-                if "error" not in db_info:
-                    data_root = db_info.get("data_root")
-                    if not data_root:
-                        return (
-                            jsonify({"error": "Database metadata missing data_root"}),
-                            500,
-                        )
-                else:
-                    return (
-                        jsonify(
-                            {
-                                "error": f"Failed to read database metadata: {db_info.get('error')}"
-                            }
-                        ),
-                        500,
-                    )
-            except Exception as e:
-                return (
-                    jsonify(
-                        {"error": f"Invalid data_root in database metadata: {str(e)}"}
-                    ),
-                    500,
-                )
-            build_id = record_cache_build_id(db_path, db_info)
-
-        file_path = Path(data_root) / filename
-
-        # In public mode, ensure file is within the data root folder (security check)
-        if PUBLIC_MODE:
-            try:
-                file_path.resolve().relative_to(Path(data_root).resolve())
-            except ValueError:
-                return (
-                    jsonify(
-                        {
-                            "error": "Access denied: File must be within the data root folder"
-                        }
-                    ),
-                    403,
-                )
-
-        if not file_path.exists():
-            return (
-                jsonify({"error": f"File {filename} not found in database folder"}),
-                404,
-            )
+        # The database and data root depend on the mode; the file must lie in the
+        # data root (checked in public mode)
+        try:
+            db_path, data_root, build_id = current_record_source()
+            record_file_path(data_root, filename)
+        except RecordSourceError as e:
+            return jsonify({"error": str(e)}), e.status
 
         # Load the specific record through the cache (keyed by db_path and build
         # generation so a rebuild cannot leave this entry stale), so the record
@@ -684,6 +653,145 @@ def get_record_features(record_id):
             "features": features,
         }
     )
+
+
+# Most ranges one request may ask features for
+MAX_FEATURE_RANGES = 500
+
+
+def _parse_feature_ranges(body) -> tuple[list[dict], set[str] | None, set[str]]:
+    """The ranges, feature types and excluded qualifiers of a feature ranges request.
+
+    Raises:
+        ValueError: with a message for the client when the request is malformed
+    """
+    if not isinstance(body, dict):
+        raise ValueError("Expected a JSON object")
+    ranges = body.get("ranges")
+    if not isinstance(ranges, list) or not ranges:
+        raise ValueError("'ranges' must be a non-empty list")
+    if len(ranges) > MAX_FEATURE_RANGES:
+        raise ValueError(f"At most {MAX_FEATURE_RANGES} ranges can be asked at once")
+
+    parsed = []
+    for index, item in enumerate(ranges):
+        if not isinstance(item, dict):
+            raise ValueError(f"Range {index} must be an object")
+        entry_id = item.get("entry_id")
+        start, end = item.get("start"), item.get("end")
+        if not isinstance(entry_id, str) or ":" not in entry_id:
+            raise ValueError(f"Range {index} needs an 'entry_id' of the form 'filename:record_id'")
+        # bool is an int subclass, but not a position. Checked one by one, so the type
+        # checker knows both are ints after
+        if (
+            not isinstance(start, int) or isinstance(start, bool)
+            or not isinstance(end, int) or isinstance(end, bool)
+        ):
+            raise ValueError(f"Range {index} needs integer 'start' and 'end'")
+        if start < 0 or end < start:
+            raise ValueError(f"Range {index} must have 0 <= start <= end")
+        parsed.append({"entry_id": entry_id, "start": start, "end": end})
+
+    def string_set(key):
+        value = body.get(key)
+        if value is None:
+            return None
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise ValueError(f"'{key}' must be a list of strings")
+        return set(value)
+
+    return parsed, string_set("types"), string_set("exclude_qualifiers") or set()
+
+
+def _features_in_range(features, start: int, end: int, types, exclude_qualifiers):
+    """The features overlapping [start, end), of the given types if any are given.
+
+    A feature that crosses the origin of a circular record has no single span and
+    is left out, as in the viewer.
+    """
+    selected = []
+    for feature in features:
+        if types is not None and feature.get("type") not in types:
+            continue
+        span = match_location(feature.get("location", ""))
+        if not span or span[0] >= end or span[1] <= start:
+            continue
+        if exclude_qualifiers and feature.get("qualifiers"):
+            feature = {
+                **feature,
+                "qualifiers": {
+                    key: value
+                    for key, value in feature["qualifiers"].items()
+                    if key not in exclude_qualifiers
+                },
+            }
+        selected.append(feature)
+    return selected
+
+
+@app.route("/api/features/ranges", methods=["POST"])
+def get_features_in_ranges():
+    """Features of several records, each within a location range.
+
+    Unlike the record endpoints, this does not use the entry loaded in the session,
+    so a viewer can show parts of many records at once without loading each in
+    turn, and gets only the features it shows instead of whole records.
+
+    Request body:
+        ranges: [{"entry_id": "filename:record_id", "start": int, "end": int}, ...]
+            0-based, end exclusive, as feature locations are
+        types: optional feature types to return, e.g. ["CDS", "PFAM_domain"];
+            all types without
+        exclude_qualifiers: optional qualifiers to leave out of the features,
+            e.g. ["translation"] to save the protein sequences
+
+    Returns {"results": [...]}, one per range in the order asked: the range with
+    its features, or with an error when its record could not be loaded.
+    """
+    try:
+        ranges, types, exclude_qualifiers = _parse_feature_ranges(request.get_json(silent=True))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+    try:
+        db_path, data_root, build_id = current_record_source()
+    except RecordSourceError as e:
+        return jsonify({"error": str(e)}), e.status
+
+    # Each record is loaded once, however many of its ranges are asked
+    records = {}
+
+    def load_record(entry_id):
+        if entry_id not in records:
+            filename, record_id = entry_id.split(":", 1)
+            try:
+                record_file_path(data_root, filename)
+                data = load_cached_entry(entry_id, db_path, data_root, build_id)
+            except RecordSourceError as e:
+                records[entry_id] = str(e)
+                return records[entry_id]
+            except Exception as e:
+                records[entry_id] = f"Failed to load {entry_id}: {str(e)}"
+                return records[entry_id]
+            record = next(
+                (r for r in (data or {}).get("records", []) if r.get("id") == record_id),
+                None,
+            )
+            records[entry_id] = record if record else f"Record {record_id} not found in {filename}"
+        return records[entry_id]
+
+    results = []
+    for item in ranges:
+        record = load_record(item["entry_id"])
+        if isinstance(record, str):
+            results.append({**item, "error": record, "features": []})
+            continue
+        features = _features_in_range(
+            record.get("features", []), item["start"], item["end"], types, exclude_qualifiers
+        )
+        results.append({**item, "features": features})
+
+    return jsonify({"results": results})
 
 
 @app.route("/api/version")

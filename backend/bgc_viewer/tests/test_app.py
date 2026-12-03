@@ -154,3 +154,118 @@ def test_tfbs_hits_for_one_region_or_the_whole_record(client, monkeypatch):
 
     none = json.loads(client.get("/api/records/rec/tfbs-hits?region=5").data)
     assert (none["count"], none["hits"]) == (0, [])
+
+
+@pytest.fixture
+def ranged_records(monkeypatch):
+    """Two records served without a database, counting how often each is loaded."""
+    import bgc_viewer.app as app_module
+
+    records = {
+        "a.json:recA": {
+            "id": "recA",
+            "features": [
+                {"type": "CDS", "location": "[0:100](+)", "qualifiers": {"locus_tag": ["a1"], "translation": ["MA"]}},
+                {"type": "CDS", "location": "[150:300](-)", "qualifiers": {"locus_tag": ["a2"], "translation": ["MB"]}},
+                {"type": "PFAM_domain", "location": "[160:220](-)", "qualifiers": {"db_xref": ["PFAM:PF00001.1"]}},
+                {"type": "region", "location": "[0:1000]", "qualifiers": {"region_number": ["1"]}},
+                {"type": "CDS", "location": "[900:1000](+)", "qualifiers": {"locus_tag": ["a3"]}},
+            ],
+        },
+        "b.json:recB": {
+            "id": "recB",
+            "features": [{"type": "CDS", "location": "[10:20](+)", "qualifiers": {"locus_tag": ["b1"]}}],
+        },
+    }
+    loads = []
+
+    def load(entry_id, db_path, data_root, build_id):
+        loads.append(entry_id)
+        if entry_id not in records:
+            return {"records": []}
+        return {"records": [records[entry_id]]}
+
+    monkeypatch.setattr(app_module, "current_record_source", lambda: ("/db", "/data", "build"))
+    monkeypatch.setattr(app_module, "record_file_path", lambda data_root, filename: f"{data_root}/{filename}")
+    monkeypatch.setattr(app_module, "load_cached_entry", load)
+    return loads
+
+
+def post_ranges(client, body):
+    response = client.post("/api/features/ranges", json=body)
+    return response.status_code, json.loads(response.data)
+
+
+def test_features_in_ranges_by_type_and_overlap(client, ranged_records):
+    """Each range gets the features of the asked types that overlap it, in order."""
+    status, data = post_ranges(client, {
+        "ranges": [
+            {"entry_id": "a.json:recA", "start": 120, "end": 950},
+            {"entry_id": "b.json:recB", "start": 0, "end": 50},
+            {"entry_id": "a.json:recA", "start": 100, "end": 150},
+        ],
+        "types": ["CDS"],
+    })
+    assert status == 200
+    tags = [[f["qualifiers"]["locus_tag"][0] for f in r["features"]] for r in data["results"]]
+    # [0:100] ends where the third range starts, and [150:300] starts where it ends
+    assert tags == [["a2", "a3"], ["b1"], []]
+    assert (data["results"][0]["entry_id"], data["results"][0]["start"]) == ("a.json:recA", 120)
+    # recA is loaded once for both of its ranges
+    assert sorted(ranged_records) == ["a.json:recA", "b.json:recB"]
+
+
+def test_features_in_ranges_all_types_and_excluded_qualifiers(client, ranged_records):
+    status, data = post_ranges(client, {
+        "ranges": [{"entry_id": "a.json:recA", "start": 150, "end": 300}],
+        "exclude_qualifiers": ["translation"],
+    })
+    assert status == 200
+    features = data["results"][0]["features"]
+    assert [f["type"] for f in features] == ["CDS", "PFAM_domain", "region"]
+    assert features[0]["qualifiers"] == {"locus_tag": ["a2"]}
+
+
+def test_features_in_ranges_reports_missing_records_per_range(client, ranged_records):
+    status, data = post_ranges(client, {
+        "ranges": [
+            {"entry_id": "a.json:missing", "start": 0, "end": 10},
+            {"entry_id": "b.json:recB", "start": 0, "end": 50},
+        ],
+    })
+    assert status == 200
+    missing, found = data["results"]
+    assert "not found" in missing["error"] and missing["features"] == []
+    assert "error" not in found and len(found["features"]) == 1
+
+
+@pytest.mark.parametrize("body", [
+    None,
+    {},
+    {"ranges": []},
+    {"ranges": [{"entry_id": "no-colon", "start": 0, "end": 1}]},
+    {"ranges": [{"entry_id": "a:b", "start": 5, "end": 1}]},
+    {"ranges": [{"entry_id": "a:b", "start": "0", "end": 1}]},
+    {"ranges": [{"entry_id": "a:b", "start": True, "end": 1}]},
+    {"ranges": [{"entry_id": "a:b", "start": 0, "end": 1}], "types": "CDS"},
+])
+def test_features_in_ranges_rejects_malformed_requests(client, ranged_records, body):
+    status, data = post_ranges(client, body)
+    assert status == 400
+    assert data["error"]
+    assert ranged_records == []
+
+
+def test_features_in_ranges_limits_the_number_of_ranges(client, ranged_records):
+    import bgc_viewer.app as app_module
+
+    ranges = [{"entry_id": "a:b", "start": 0, "end": 1}] * (app_module.MAX_FEATURE_RANGES + 1)
+    status, _ = post_ranges(client, {"ranges": ranges})
+    assert status == 400
+
+
+def test_features_in_ranges_needs_a_database(client):
+    """Without a selected database (local mode), the request fails as a whole."""
+    status, data = post_ranges(client, {"ranges": [{"entry_id": "a:b", "start": 0, "end": 1}]})
+    assert status == 400
+    assert "No database selected" in data["error"]

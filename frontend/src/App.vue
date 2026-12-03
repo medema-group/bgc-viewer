@@ -13,9 +13,6 @@
         >
           Index<span v-if="indexName" class="header-button-detail">{{ indexName }}</span>
         </button>
-        <button type="button" class="header-button" @click="loadDialogOpen = true">
-          Load data
-        </button>
       </div>
       <div class="header-tools">
         <div class="version-info">
@@ -30,46 +27,142 @@
       </div>
     </header>
 
-    <!-- Main flow: search the index, pick a result or a loaded record, view it -->
+    <!-- Main flow: search windows and external data beside the one viewer. The focused
+         window, or the viewer, is shown at normal size. Every window has a compact card,
+         the focused one's too, so the cards keep their places. -->
     <main class="main-content">
-      <SearchPanel
-        :search="advancedSearch"
-        :can-choose-index="!isPublicMode"
-        @open-index="indexDialogOpen = true"
-        @searched="resultsTab = 'search'"
-      />
+      <div
+        class="workspace"
+        :class="{ 'has-focus': !viewerFocused }"
+        :style="workspaceStyle"
+        aria-label="Windows"
+      >
+        <template v-for="item in windows" :key="item.id">
+          <template v-for="view in viewsOf(item)" :key="`${item.id}-${view}`">
+            <SearchWindow
+              v-if="item.search"
+              :class="view === 'normal' ? 'focused' : 'docked'"
+              :search="item.search.search"
+              :label="item.search.label"
+              :compact="view === 'card'"
+              :active="view === 'card' && item.id === focusedWindowId"
+              :viewing="viewingWindows.includes(item.id)"
+              :can-choose-index="!isPublicMode"
+              @expand="focusWindow(item.id)"
+              @minimize="focusViewer"
+              @close="closeSearch(item.id)"
+              @duplicate="workspace.duplicateSearch(item.id)"
+              @update:label="item.search.label = $event"
+              @select-hits="(hits, options) => handleSearchSelected(item.search, hits, options)"
+              @open-index="indexDialogOpen = true"
+            />
+            <ExternalDataWindow
+              v-else
+              v-model:level="externalLevel"
+              :class="view === 'normal' ? 'focused' : 'docked'"
+              :records="externalRecords.records.value"
+              :regions="externalRecords.regions.value"
+              :protoclusters="externalRecords.protoclusters.value"
+              :selected-keys="selectedExternalKeys"
+              :loading="externalRecords.loading.value"
+              :error="externalRecords.error.value"
+              :compact="view === 'card'"
+              :active="view === 'card' && item.id === focusedWindowId"
+              :viewing="viewingWindows.includes(item.id)"
+              @expand="focusWindow(item.id)"
+              @minimize="focusViewer"
+              @load="loadDialogOpen = true"
+              @select="handleExternalSelected"
+              @select-parts="handleExternalPartsSelected"
+            />
+          </template>
+        </template>
+        <button type="button" class="new-search docked" title="Open a new search window" @click="workspace.addSearch()">
+          <span aria-hidden="true">+</span> New search
+        </button>
+      </div>
 
-      <ResultsPanel
-        v-if="showResults"
-        v-model:tab="resultsTab"
-        :search="advancedSearch"
-        :loaded-records="loadedRecords.records.value"
-        :loaded-regions="loadedRecords.regions.value"
-        :selected-loaded-key="selectedLoadedKey"
-        :loaded-loading="loadedRecords.loading.value"
-        :loaded-error="loadedRecords.error.value"
-        @select-hit="handleSearchSelected"
-        @select-loaded="handleLoadedSelected"
-        @select-loaded-region="handleLoadedRegionSelected"
-        @remove-source="handleRemoveSource"
-      />
-
-      <section class="viewer-section" aria-label="Record viewer">
-        <RegionViewerContainer
-          v-if="viewerProvider && currentRecordId"
-          :key="viewerKey"
-          :data-provider="viewerProvider"
-          :record-id="currentRecordId"
-          :record-data="currentRecordData"
-          :initial-region-id="initialRegionId"
-          :initial-protocluster-number="initialProtoclusterNumber"
-          @region-changed="handleRegionChanged"
-          @annotation-clicked="handleAnnotationClicked"
-          @error="handleViewerError"
-        />
-        <div v-else class="placeholder">
-          <p>Select a search result or a loaded record to view it here</p>
+      <section
+        class="viewer-window"
+        :class="{ compact: !viewerFocused, empty: !hasView }"
+        aria-label="Record viewer"
+      >
+        <header class="viewer-header" @click="!viewerFocused && hasView && focusViewer()">
+          <h2>Viewer</h2>
+          <span v-if="hasMulti" class="viewer-subject">
+            <strong>{{ multiCountText }}</strong>
+            <span class="viewer-file"> · from {{ multiRecordCount }} {{ multiRecordCount === 1 ? 'record' : 'records' }}</span>
+          </span>
+          <span v-else-if="hasRecord" class="viewer-subject">
+            <strong>{{ currentRecordData.recordId }}</strong>
+            <span v-if="viewedRegionLabel"> · {{ viewedRegionLabel }}</span>
+            <span class="viewer-file"> · {{ currentRecordData.filename }}</span>
+          </span>
+          <span v-else class="viewer-subject muted">Select a search result or an external record to view it here</span>
+          <button
+            v-if="hasView && !viewerFocused"
+            type="button"
+            class="viewer-toggle"
+            title="Enlarge the viewer"
+            aria-label="Enlarge the viewer"
+            @click.stop="focusViewer"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3" /></svg>
+          </button>
+          <button
+            v-else-if="viewerFocused && windows.length"
+            type="button"
+            class="viewer-toggle"
+            title="Make the viewer compact"
+            aria-label="Make the viewer compact"
+            @click.stop="focusWindow(lastWindowId)"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3v3H3M10 3v3h3M6 13v-3H3M10 13v-3h3" /></svg>
+          </button>
+        </header>
+        <!-- The multi viewer compares several selected items; the record viewer shows one
+             record: a single selection, or the compared item whose label was clicked -->
+        <div v-if="hasView" class="viewer-body" :class="{ split: hasMulti && hasRecord }">
+          <section v-if="hasMulti" class="viewer-pane multi-pane" aria-label="Compared items">
+            <MultiRegionViewer
+              :items="multiItems"
+              :item-kind="multiKind"
+              :inspected-key="inspectedKey"
+              :placements="trackPlacements"
+              @update:placements="trackPlacements = $event"
+              @inspect="inspectItem"
+              @error="handleViewerError"
+            />
+          </section>
+          <section v-if="hasRecord" class="viewer-pane record-pane" aria-label="Record">
+            <div v-if="hasMulti" class="pane-bar">
+              <span class="pane-title">
+                <strong>{{ currentRecordData.recordId }}</strong>
+                <span v-if="viewedRegionLabel"> · {{ viewedRegionLabel }}</span>
+                <span class="viewer-file"> · {{ currentRecordData.filename }}</span>
+              </span>
+              <button type="button" class="pane-close" title="Close this record" aria-label="Close this record" @click="clearRecord">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+              </button>
+            </div>
+            <RegionViewerContainer
+              :key="viewerKey"
+              :data-provider="viewerProvider"
+              :record-id="currentRecordId"
+              :record-data="currentRecordData"
+              :initial-region-id="initialRegionId"
+              :initial-protocluster-number="initialProtoclusterNumber"
+              :show-record-info="viewerFocused && !hasMulti"
+              @region-changed="handleRegionChanged"
+              @annotation-clicked="handleAnnotationClicked"
+              @error="handleViewerError"
+            />
+          </section>
         </div>
+        <p v-else-if="viewerFocused" class="placeholder">
+          Pick a result in one of the windows above to view it here, or tick several regions
+          or protoclusters, in any of the windows, to compare their genes.
+        </p>
       </section>
     </main>
 
@@ -109,24 +202,33 @@
 </template>
 
 <script>
-import { computed, markRaw, onMounted, ref } from 'vue'
+import { computed, markRaw, onMounted, ref, watch } from 'vue'
 import axios from 'axios'
 import AppDialog from './components/AppDialog.vue'
 import IndexCreation from './components/IndexCreation.vue'
 import IndexSelection from './components/IndexSelection.vue'
 import LoadDataDialog from './components/LoadDataDialog.vue'
+import ExternalDataWindow from './components/ExternalDataWindow.vue'
+import MultiRegionViewer from './components/MultiRegionViewer.vue'
 import RegionViewerContainer from './components/RegionViewerContainer.vue'
-import ResultsPanel from './components/ResultsPanel.vue'
-import SearchPanel from './components/SearchPanel.vue'
+import SearchWindow from './components/SearchWindow.vue'
 import { EXTERNAL_SOURCES } from './services/externalSources'
 import { BGCViewerAPIProvider } from '@/services/dataProviders'
 import {
+  canMultiSelect,
+  multiViewItemFromHit,
   protoclusterNumberFromHit,
   recordSelectionFromHit,
   regionIdFromHit
 } from '@/services/searchNavigation'
-import { useAdvancedSearch } from '@/composables/useAdvancedSearch'
-import { UPLOAD_SOURCE, useLoadedRecords } from '@/composables/useLoadedRecords'
+import {
+  EXTERNAL_SELECTION_STORAGE_KEY,
+  multiViewItemFromExternalPart,
+  parseSavedExternalSelection,
+  protoclusterNumberOf,
+  useExternalRecords
+} from '@/composables/useExternalRecords'
+import { EXTERNAL_WINDOW, VIEWER, useWorkspace } from '@/composables/useWorkspace'
 
 // The viewer is remounted per provider, so a record never loads through the previous one.
 const providerKeys = new WeakMap()
@@ -143,9 +245,10 @@ export default {
     IndexCreation,
     IndexSelection,
     LoadDataDialog,
+    ExternalDataWindow,
+    MultiRegionViewer,
     RegionViewerContainer,
-    ResultsPanel,
-    SearchPanel
+    SearchWindow
   },
   setup() {
     // Version information
@@ -156,13 +259,18 @@ export default {
     const isPublicMode = ref(true) // Default to true for safety
 
     // Accessions in the URL (e.g. ?antismash_db=GCF_000725555.1 or ?mibig=BGC0002204.3)
-    // are loaded on startup
-    const urlParams = new URLSearchParams(window.location.search)
+    // are added to the external data on startup, and selected. They are taken out of the
+    // URL, as the entries stay without them, and the URL does not follow what is loaded.
+    const pageUrl = new URL(window.location.href)
     const urlAccessions = Object.fromEntries(
       Object.entries(EXTERNAL_SOURCES)
-        .map(([id, source]) => [id, urlParams.get(source.urlParam) || ''])
-        .filter(([, accession]) => accession)
+        .map(([id, source]) => [id, pageUrl.searchParams.getAll(source.urlParam).map(value => value.trim()).filter(Boolean)])
+        .filter(([, accessions]) => accessions.length)
     )
+    if (Object.values(EXTERNAL_SOURCES).some(source => pageUrl.searchParams.has(source.urlParam))) {
+      Object.values(EXTERNAL_SOURCES).forEach(source => pageUrl.searchParams.delete(source.urlParam))
+      window.history.replaceState(window.history.state, '', pageUrl)
+    }
 
     // Index selection and creation, in the index dialog
     const indexDialogOpen = ref(false)
@@ -174,19 +282,88 @@ export default {
     const needsPreprocessing = ref(false)
     const indexName = computed(() => selectedIndexPath.value.split(/[\\/]/).pop() || '')
 
-    // The backend index is searched; loaded files and accessions sit beside it
+    // The backend index is searched in any number of search windows; external files
+    // and accessions are listed beside them in a window of their own
     const apiProvider = markRaw(new BGCViewerAPIProvider())
-    const advancedSearch = useAdvancedSearch(() => apiProvider)
-    const loadedRecords = useLoadedRecords()
+    // The search windows are kept in the browser, so a reload brings them back
+    let storage = null
+    try {
+      storage = window.localStorage
+    } catch {
+      // Without storage, the searches last as long as the page
+    }
+    // A new query or level drops a window's selected hits, which the viewer then stops showing
+    const workspace = useWorkspace(() => apiProvider, { storage, onSelectionCleared: () => applySelection() })
+    const externalRecords = useExternalRecords()
     const loadDialogOpen = ref(false)
-    const selectedLoadedKey = ref(null)
+    // The keys of the selected external record, or of its selected regions or protoclusters
+    const selectedExternalKeys = ref([])
+    const externalLevel = ref('region')
+    // The regions and protoclusters of the external records, which can be compared
+    const externalParts = computed(() => [...externalRecords.regions.value, ...externalRecords.protoclusters.value])
 
-    // Search results and loaded records share one panel as tabs
-    const resultsTab = ref('search')
-    const showResults = computed(() => Boolean(
-      advancedSearch.state.response || advancedSearch.state.loading
-      || loadedRecords.records.value.length || loadedRecords.loading.value || loadedRecords.error.value
-    ))
+    // The selection among the external records is kept like their files, which come back
+    // with the page from browser storage, a source at a time. What was selected is selected
+    // again as its source comes back, until something else is selected.
+    let pendingExternalSelection = null
+    try {
+      pendingExternalSelection = parseSavedExternalSelection(JSON.parse(storage?.getItem(EXTERNAL_SELECTION_STORAGE_KEY) ?? 'null'))
+    } catch (error) {
+      console.warn('Failed to restore the selection of the external records:', error)
+    }
+    if (pendingExternalSelection) externalLevel.value = pendingExternalSelection.level
+    const saveExternalSelection = () => {
+      if (!storage) return
+      try {
+        storage.setItem(EXTERNAL_SELECTION_STORAGE_KEY, JSON.stringify({
+          level: externalLevel.value,
+          keys: pendingExternalSelection?.keys ?? selectedExternalKeys.value
+        }))
+      } catch (error) {
+        console.warn('Failed to save the selection of the external records:', error)
+      }
+    }
+    // Until every source is back, the saved selection is still to be restored
+    watch([selectedExternalKeys, externalLevel], saveExternalSelection)
+    const dropPendingExternalSelection = () => {
+      if (!pendingExternalSelection) return
+      pendingExternalSelection = null
+      saveExternalSelection()
+    }
+
+    // The windows in screen order: the searches, then the external data
+    // The external data window is always there, as it is where data is loaded from
+    const windows = computed(() => [
+      ...workspace.searches.value.map(search => ({ id: search.id, search })),
+      { id: EXTERNAL_WINDOW, search: null }
+    ])
+
+    // One window, or the viewer, is shown at normal size
+    const focusedWindowId = computed(() =>
+      windows.value.some(window => window.id === workspace.focus.value) ? workspace.focus.value : null
+    )
+    const viewerFocused = computed(() => focusedWindowId.value === null)
+    // The window that was last at normal size, which the viewer gives way to again
+    const lastWindowId = ref(null)
+    watch(focusedWindowId, id => { if (id) lastWindowId.value = id }, { immediate: true })
+
+    const focusWindow = (id) => {
+      workspace.focus.value = windows.value.some(window => window.id === id) ? id : windows.value[0]?.id ?? VIEWER
+    }
+    const focusViewer = () => { workspace.focus.value = VIEWER }
+    // How a window is shown: as a card, and the focused one also at normal size
+    const viewsOf = (item) => (item.id === focusedWindowId.value ? ['normal', 'card'] : ['card'])
+
+    // The focused window fills the first column; the cards stack beside it, each
+    // row as tall as its card, and the last row takes what is left
+    const workspaceStyle = computed(() => {
+      if (viewerFocused.value) return {}
+      // A card for every window, and the new search button
+      return { gridTemplateRows: `repeat(${windows.value.length + 1}, auto) minmax(0, 1fr)` }
+    })
+
+    // The windows whose results the viewer shows, marked in their compact cards
+    const viewingWindows = ref([])
 
     // The viewed record and the provider it comes from
     const viewerProvider = ref(null)
@@ -196,18 +373,58 @@ export default {
     const initialRegionId = ref('')
     // Set for a protocluster search hit, whose protocluster the viewer zooms to instead of the region
     const initialProtoclusterNumber = ref(null)
+    // The region the viewer is zoomed to, for its header
+    const viewedRegionId = ref('')
+    const hasRecord = computed(() => Boolean(viewerProvider.value && currentRecordId.value))
+    // Several selected regions or protoclusters, of any windows, are compared instead of one
+    // record being shown; each item brings the provider of its source
+    const multiItems = ref([])
+    // The key of the compared item shown in the record viewer, if any
+    const inspectedKey = ref(null)
+    const hasMulti = computed(() => multiItems.value.length > 0)
+    const hasView = computed(() => hasRecord.value || hasMulti.value)
+    const multiRecordCount = computed(() =>
+      new Set(multiItems.value.map(item => `${providerKey(item.provider)}:${item.entryId}`)).size)
+    const plural = (count, word) => `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`
+    // What the compared items are: regions, protoclusters, or both
+    const multiKind = computed(() => {
+      const protoclusters = multiItems.value.filter(item => item.protoclusterNumber != null).length
+      if (protoclusters === 0) return 'region'
+      return protoclusters === multiItems.value.length ? 'protocluster' : 'item'
+    })
+    const multiCountText = computed(() => {
+      const protoclusters = multiItems.value.filter(item => item.protoclusterNumber != null).length
+      const regions = multiItems.value.length - protoclusters
+      return [regions && plural(regions, 'region'), protoclusters && plural(protoclusters, 'protocluster')]
+        .filter(Boolean).join(' and ')
+    })
+    const viewedRegionLabel = computed(() => {
+      const region = viewedRegionId.value.replace(/^region_/, 'region ')
+      if (region && initialProtoclusterNumber.value != null && viewedRegionId.value === initialRegionId.value) {
+        return `${region}, protocluster ${initialProtoclusterNumber.value}`
+      }
+      return region
+    })
 
-    const clearViewer = () => {
-      viewerProvider.value = null
-      viewerKey.value = ''
+    // The record viewer's record, cleared without touching the compared items
+    const clearRecord = () => {
       currentRecordId.value = ''
       currentRecordData.value = null
       initialRegionId.value = ''
       initialProtoclusterNumber.value = null
-      selectedLoadedKey.value = null
+      viewedRegionId.value = ''
+      inspectedKey.value = null
     }
 
-    const showRecord = (provider, recordData, regionId = '', protoclusterNumber = null) => {
+    const clearViewer = () => {
+      viewerProvider.value = null
+      viewerKey.value = ''
+      clearRecord()
+      multiItems.value = []
+    }
+
+    // Shows a record in the record viewer, leaving the compared items as they are
+    const setRecord = (provider, recordData, regionId = '', protoclusterNumber = null) => {
       viewerProvider.value = provider
       viewerKey.value = providerKey(provider)
       currentRecordData.value = {
@@ -219,65 +436,191 @@ export default {
       currentRecordId.value = recordData.entryId
       initialRegionId.value = regionId
       initialProtoclusterNumber.value = protoclusterNumber
+      viewedRegionId.value = regionId
     }
 
-    const handleSearchSelected = (hit) => {
-      const level = advancedSearch.state.searchedLevel
-      advancedSearch.state.selectedHit = hit
-      selectedLoadedKey.value = null
-      showRecord(
-        apiProvider,
-        recordSelectionFromHit(level, hit),
-        regionIdFromHit(level, hit),
-        protoclusterNumberFromHit(level, hit)
-      )
+    // Shows one record alone: the multi viewer closes
+    const showRecord = (provider, recordData, regionId = '', protoclusterNumber = null) => {
+      multiItems.value = []
+      inspectedKey.value = null
+      setRecord(provider, recordData, regionId, protoclusterNumber)
     }
 
-    const handleLoadedSelected = (record) => {
-      advancedSearch.state.selectedHit = null
-      selectedLoadedKey.value = record.key
-      showRecord(record.provider, record)
+    // Compares several items in the multi viewer. The record viewer only stays open
+    // for an item inspected from it that is still compared.
+    const showItems = (items) => {
+      multiItems.value = items
+      if (!items.some(item => item.key === inspectedKey.value)) clearRecord()
     }
 
-    const handleLoadedRegionSelected = (region) => {
-      advancedSearch.state.selectedHit = null
-      selectedLoadedKey.value = region.key
-      showRecord(region.record.provider, region.record, region.regionId)
+    // A compared item whose label was clicked, shown in its record below the multi viewer,
+    // which needs the room of the normal viewer beside the compared items
+    const inspectItem = (item) => {
+      setRecord(item.provider, item, item.regionId, item.protoclusterNumber)
+      inspectedKey.value = item.key
+      focusViewer()
     }
 
-    // Clear the viewer when the record it shows is no longer loaded
-    const dropViewerIfUnloaded = () => {
-      const provider = viewerProvider.value
-      if (provider && provider !== apiProvider
-          && !loadedRecords.records.value.some(record => record.provider === provider)) {
+    // The selection is what is selected in all windows together. A plain click selects one
+    // thing everywhere; added to with the checkboxes, Ctrl/Cmd-click or Shift-click, the
+    // regions and protoclusters of several windows are selected together and compared.
+    // Records cannot be compared, so they are only selected alone.
+    const selectedEntries = () => {
+      const entries = []
+      workspace.searches.value.forEach(({ id, search }) => {
+        const level = search.state.searchedLevel
+        search.state.selectedHits.forEach(hit => entries.push({ windowId: id, level, hit }))
+      })
+      const partsByKey = new Map(externalParts.value.map(part => [part.key, part]))
+      const recordsByKey = new Map(externalRecords.records.value.map(record => [record.key, record]))
+      selectedExternalKeys.value.forEach(key => {
+        if (partsByKey.has(key)) entries.push({ windowId: EXTERNAL_WINDOW, externalPart: partsByKey.get(key) })
+        else if (recordsByKey.has(key)) entries.push({ windowId: EXTERNAL_WINDOW, externalRecord: recordsByKey.get(key) })
+      })
+      return entries
+    }
+
+    const itemOf = (entry) => {
+      if (entry.hit) {
+        const item = multiViewItemFromHit(entry.level, entry.hit)
+        return item && { ...item, provider: apiProvider }
+      }
+      return entry.externalPart ? multiViewItemFromExternalPart(entry.externalPart) : null
+    }
+
+    const showEntry = (entry) => {
+      if (entry.hit) {
+        const { level, hit } = entry
+        showRecord(apiProvider, recordSelectionFromHit(level, hit), regionIdFromHit(level, hit), protoclusterNumberFromHit(level, hit))
+      } else if (entry.externalPart) {
+        const { record, regionId } = entry.externalPart
+        showRecord(record.provider, record, regionId, protoclusterNumberOf(entry.externalPart))
+      } else {
+        showRecord(entry.externalRecord.provider, entry.externalRecord)
+      }
+    }
+
+    // Show the selection: one thing in the record viewer, several compared
+    const applySelection = () => {
+      const entries = selectedEntries()
+      viewingWindows.value = [...new Set(entries.map(entry => entry.windowId))]
+      if (entries.length === 0) {
         clearViewer()
+        forgetTrackPlacements()
+        return
       }
+      // The same region selected in two windows is compared once
+      const items = [...new Map(entries.map(itemOf).filter(Boolean).map(item => [item.key, item])).values()]
+      if (entries.length === 1 || items.length < 2) showEntry(entries[0])
+      else showItems(items)
+      forgetTrackPlacements()
     }
 
-    const handleLoaded = async (source, files) => {
-      // Uploads restored from browser storage on startup arrive with the dialog closed;
-      // they should not take the place of the search results
-      const asked = loadDialogOpen.value || source !== UPLOAD_SOURCE
-      const records = await loadedRecords.setFiles(source, files)
-      dropViewerIfUnloaded()
-      if (asked && records.length > 0) resultsTab.value = 'loaded'
-      // An entry fetched from a database is shown right away; uploads may still grow
-      if (source !== UPLOAD_SOURCE && records.length > 0) {
-        loadDialogOpen.value = false
-        handleLoadedSelected(records[0])
-      }
+    // How the compared items' tracks were shifted and reversed is kept with the selection:
+    // items no longer compared are placed as they come again. Those of the saved external
+    // selection are kept until it is back or let go.
+    const forgetTrackPlacements = () => {
+      const kept = new Set([
+        ...multiItems.value.map(item => item.key),
+        ...(pendingExternalSelection?.keys ?? [])
+      ])
+      const placements = workspace.trackPlacements.value
+      if (Object.keys(placements).every(key => kept.has(key))) return
+      workspace.trackPlacements.value = Object.fromEntries(Object.entries(placements).filter(([key]) => kept.has(key)))
     }
 
-    const handleRemoveSource = (source) => {
-      loadedRecords.removeSource(source)
-      dropViewerIfUnloaded()
-      // Its accession should not load again with the page
-      const url = new URL(window.location.href)
-      const param = EXTERNAL_SOURCES[source]?.urlParam
-      if (param && url.searchParams.has(param)) {
-        url.searchParams.delete(param)
-        window.history.replaceState(null, '', url)
+    // Change one window's selection. A selection that replaces the others, or one that
+    // cannot be compared, clears the other windows' selections; added to, it only clears
+    // those that cannot be compared.
+    const changeSelection = (windowId, { exclusive, comparable }, setOwn) => {
+      // Selected before the uploads are back, the saved selection among them is let go
+      dropPendingExternalSelection()
+      const keepOthers = !exclusive && comparable
+      workspace.searches.value.forEach(({ id, search }) => {
+        if (id === windowId) return
+        if (!keepOthers || !canMultiSelect(search.state.searchedLevel)) search.state.selectedHits = []
+      })
+      if (windowId !== EXTERNAL_WINDOW) {
+        const partKeys = new Set(externalParts.value.map(part => part.key))
+        const recordSelected = selectedExternalKeys.value.some(key => !partKeys.has(key))
+        if (!keepOthers || recordSelected) selectedExternalKeys.value = []
       }
+      setOwn()
+      applySelection()
+    }
+
+    const handleSearchSelected = (searchWindow, hits, { exclusive } = { exclusive: true }) => {
+      const { state } = searchWindow.search
+      const comparable = canMultiSelect(state.searchedLevel)
+      changeSelection(searchWindow.id, { exclusive, comparable }, () => { state.selectedHits = hits })
+    }
+
+    const handleExternalSelected = (record) => {
+      changeSelection(EXTERNAL_WINDOW, { exclusive: true, comparable: false }, () => {
+        selectedExternalKeys.value = [record.key]
+      })
+    }
+
+    const handleExternalPartsSelected = (parts, { exclusive } = { exclusive: true }) => {
+      changeSelection(EXTERNAL_WINDOW, { exclusive, comparable: true }, () => {
+        selectedExternalKeys.value = parts.map(part => part.key)
+      })
+    }
+
+    const closeSearch = (id) => {
+      const closed = workspace.searches.value.find(search => search.id === id)
+      const hadSelection = Boolean(closed?.search.state.selectedHits.length)
+      workspace.removeSearch(id)
+      if (hadSelection) applySelection()
+    }
+
+    // External records that are gone, or loaded anew, are no longer selected or shown
+    const dropViewerIfUnloaded = () => {
+      const records = externalRecords.records.value
+      const keys = new Set([...records.map(record => record.key), ...externalParts.value.map(part => part.key)])
+      const providers = new Set([apiProvider, ...records.map(record => record.provider)])
+      const kept = selectedExternalKeys.value.filter(key => keys.has(key))
+      const stale = kept.length !== selectedExternalKeys.value.length
+        || (viewerProvider.value && !providers.has(viewerProvider.value))
+        || multiItems.value.some(item => !providers.has(item.provider))
+      selectedExternalKeys.value = kept
+      if (stale) applySelection()
+    }
+
+    // All files of a source, as one was added or removed, or as they came back from browser
+    // storage on startup. An entry added from a database or the URL comes with the name of
+    // its file to select, and is shown right away.
+    const handleLoaded = async (source, files, { select } = {}) => {
+      // Those that come back on startup arrive with the dialog closed; they should not
+      // take the place of the search results
+      const asked = loadDialogOpen.value
+      const records = await externalRecords.setFiles(source, files)
+      dropViewerIfUnloaded()
+      if (select) {
+        const record = records.find(record => record.filename === select)
+        if (record) {
+          handleExternalSelected(record)
+          focusViewer()
+        }
+        return
+      }
+      restoreExternalSelection()
+      if (asked && records.length > 0) workspace.focus.value = EXTERNAL_WINDOW
+    }
+
+    // Select again what was selected among the external records when the page was left,
+    // of the sources that are back. It was saved together with the searches' selections,
+    // so it goes with those it finds.
+    const restoreExternalSelection = () => {
+      if (!pendingExternalSelection) return
+      const loaded = new Set([
+        ...externalRecords.records.value.map(record => record.key),
+        ...externalParts.value.map(part => part.key)
+      ])
+      const kept = pendingExternalSelection.keys.filter(key => loaded.has(key))
+      if (kept.length === 0 || kept.join('\n') === selectedExternalKeys.value.join('\n')) return
+      selectedExternalKeys.value = kept
+      applySelection()
     }
 
     const openIndex = async (indexPath) => {
@@ -288,8 +631,12 @@ export default {
           console.warn('Failed to set database path:', err.response?.data?.error || err.message)
         }
       }
-      if (viewerProvider.value === apiProvider) clearViewer()
-      await advancedSearch.openIndex()
+      // The searches keep their selections on the index they were made on, as after a
+      // reload, and drop them on another; which is settled as soon as the index opens,
+      // so the viewer shows the kept selection, or no longer shows the dropped one
+      const opening = workspace.openIndex(indexPath || '')
+      applySelection()
+      await opening
     }
 
     const handleIndexChanged = async (indexPath) => {
@@ -328,11 +675,12 @@ export default {
     }
 
     const handleRegionChanged = (regionId) => {
-      console.log('Region changed to:', regionId)
+      viewedRegionId.value = regionId || ''
     }
 
-    const handleAnnotationClicked = (data) => {
-      console.log('Annotation clicked:', data)
+    // The details of a clicked annotation need the room of the normal viewer
+    const handleAnnotationClicked = () => {
+      focusViewer()
     }
 
     const handleViewerError = (error) => {
@@ -361,6 +709,9 @@ export default {
       }
     }
 
+    // Before an index opens, its search window says how to open one
+    if (workspace.searches.value.length === 0) workspace.addSearch()
+
     onMounted(async () => {
       fetchVersion()
       await fetchStatus()
@@ -382,12 +733,33 @@ export default {
       availableFiles,
       isLoadingFiles,
       needsPreprocessing,
-      advancedSearch,
-      loadedRecords,
+      workspace,
+      trackPlacements: workspace.trackPlacements,
+      windows,
+      focusedWindowId,
+      viewerFocused,
+      lastWindowId,
+      workspaceStyle,
+      viewingWindows,
+      focusWindow,
+      focusViewer,
+      viewsOf,
+      closeSearch,
+      externalRecords,
       loadDialogOpen,
-      selectedLoadedKey,
-      resultsTab,
-      showResults,
+      selectedExternalKeys,
+      externalLevel,
+      hasRecord,
+      hasMulti,
+      hasView,
+      multiItems,
+      multiKind,
+      multiCountText,
+      multiRecordCount,
+      inspectedKey,
+      inspectItem,
+      clearRecord,
+      viewedRegionLabel,
       viewerProvider,
       viewerKey,
       currentRecordId,
@@ -395,10 +767,9 @@ export default {
       initialRegionId,
       initialProtoclusterNumber,
       handleSearchSelected,
-      handleLoadedSelected,
-      handleLoadedRegionSelected,
+      handleExternalSelected,
+      handleExternalPartsSelected,
       handleLoaded,
-      handleRemoveSource,
       handleIndexChanged,
       handleCreateIndexForFolder,
       handleFolderForIndexingChanged,
@@ -550,57 +921,312 @@ html,
   text-decoration: underline;
 }
 
-/* Main content: one scrolling column of search, loaded records, and viewer */
+/* Main content: the windows over the viewer, sized to fit the screen without scrolling */
 .main-content {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   min-height: 0;
-  padding: 16px 20px 24px;
+  padding: 12px 20px 16px;
   overflow-y: auto;
   background-color: #f4f4f4;
 }
 
-/* The viewer keeps a screen-sized box of its own, as it had beside the sidebar */
-.viewer-section {
+/* Viewer focused: every window is a compact card in one row */
+.workspace {
+  display: flex;
   flex-shrink: 0;
-  height: calc(100vh - 110px);
-  min-height: 480px;
-  overflow-y: auto;
-  padding: 15px;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.workspace > .docked {
+  width: 230px;
+}
+
+/* A window focused: it fills the first column, the compact cards stack beside it */
+.workspace.has-focus {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(0, 1fr) 230px;
+  align-content: stretch;
+  min-height: 360px;
+}
+
+.workspace.has-focus > .focused {
+  grid-column: 1;
+  grid-row: 1 / -1;
+}
+
+.workspace.has-focus > .docked {
+  grid-column: 2;
+  width: auto;
+}
+
+.new-search {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  align-self: stretch;
+  padding: 6px 10px;
+  border: 1px dashed #aebbc4;
+  border-radius: 8px;
+  background: transparent;
+  color: #40525e;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.workspace.has-focus > .new-search {
+  align-self: start;
+}
+
+.new-search:hover {
+  border-color: #1976b5;
+  background: #fff;
+  color: #145f92;
+}
+
+.new-search:focus-visible {
+  outline: 2px solid #1976d2;
+  outline-offset: 1px;
+}
+
+/* The viewer: as large as the screen allows when focused; otherwise a strip below the windows */
+.viewer-window {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 420px;
   border: 1px solid #dce3e8;
   border-radius: 8px;
   background: #f8f9fa;
+  overflow: hidden;
+}
+
+.viewer-window.compact {
+  flex: 0 0 clamp(240px, 38vh, 460px);
+  min-height: 0;
+}
+
+.viewer-window.compact.empty {
+  flex-basis: auto;
+}
+
+.viewer-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  min-height: 41px;
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid #dce3e8;
+  background: #fff;
+}
+
+.viewer-window.empty .viewer-header {
+  border-bottom: 0;
+}
+
+.viewer-window.compact:not(.empty) .viewer-header {
+  cursor: pointer;
+}
+
+.viewer-window.compact:not(.empty) .viewer-header:hover {
+  background: #f3f7fa;
+}
+
+.viewer-header h2 {
+  margin: 0;
+  color: #263442;
+  font-size: 15px;
+}
+
+.viewer-subject {
+  min-width: 0;
+  overflow: hidden;
+  color: #30434f;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer-subject.muted,
+.viewer-file {
+  color: #687681;
+}
+
+.viewer-subject.muted {
+  font-style: italic;
+}
+
+.viewer-toggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #52616d;
+  cursor: pointer;
+}
+
+.viewer-toggle svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.viewer-toggle:hover {
+  border-color: #dce3e8;
+  background: #edf2f5;
+}
+
+.viewer-toggle:focus-visible {
+  outline: 2px solid #1976d2;
+  outline-offset: 1px;
+}
+
+/* The panes share the body: alone, a pane takes all of it; together, the multi
+   viewer takes the height of its tracks up to about half, the record the rest */
+.viewer-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 12px 15px;
+}
+
+.viewer-pane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* The scrollbar always shows, so the multi viewer's width does not change with the
+   number of tracks, which would redraw it */
+.multi-pane {
+  overflow-y: scroll;
+}
+
+.viewer-body.split .multi-pane {
+  flex: 0 1 auto;
+  max-height: 50%;
+}
+
+/* The record viewer takes what the bar above it leaves */
+.record-pane > .region-viewer-container {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+
+.pane-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.pane-title {
+  min-width: 0;
+  overflow: hidden;
+  color: #30434f;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pane-close {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #52616d;
+  cursor: pointer;
+}
+
+.pane-close svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.8;
+}
+
+.pane-close:hover {
+  border-color: #dce3e8;
+  background: #edf2f5;
+}
+
+.pane-close:focus-visible {
+  outline: 2px solid #1976d2;
+  outline-offset: 1px;
 }
 
 .placeholder {
   display: flex;
+  flex: 1;
   align-items: center;
   justify-content: center;
-  height: 100%;
   color: #666;
   font-style: italic;
 }
 
+@media (max-width: 800px) {
+  .workspace.has-focus {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace.has-focus > .focused,
+  .workspace.has-focus > .docked {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
+
 .main-content::-webkit-scrollbar,
-.viewer-section::-webkit-scrollbar {
+.viewer-pane::-webkit-scrollbar {
   width: 10px;
 }
 
 .main-content::-webkit-scrollbar-track,
-.viewer-section::-webkit-scrollbar-track {
+.viewer-pane::-webkit-scrollbar-track {
   background: #f1f1f1;
 }
 
 .main-content::-webkit-scrollbar-thumb,
-.viewer-section::-webkit-scrollbar-thumb {
+.viewer-pane::-webkit-scrollbar-thumb {
   background: #888;
   border-radius: 5px;
 }
 
 .main-content::-webkit-scrollbar-thumb:hover,
-.viewer-section::-webkit-scrollbar-thumb:hover {
+.viewer-pane::-webkit-scrollbar-thumb:hover {
   background: #555;
 }
 </style>

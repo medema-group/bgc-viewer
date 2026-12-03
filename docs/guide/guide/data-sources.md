@@ -13,7 +13,7 @@ BGC Viewer supports two main approaches for exploring biosynthetic gene cluster 
 
 The fastest way to get started. Upload files directly in your browser—no server or preprocessing required.
 
-**How it works:** Click **Load data** in the header, then select one or more files using the file picker or drag them into the upload area. Files are read and processed in your browser, and data stays on your computer. Their records appear in the **Loaded data** tab next to the search results, beside any index you have open. Perfect for quick visualization without any setup.
+**How it works:** Click **Load data...** in the **External data** window, then select one or more files using the file picker or drag them into the upload area. Files are read and processed in your browser, and data stays on your computer. Their records appear in the **External data** window next to the search windows, beside any index you have open. Perfect for quick visualization without any setup.
 
 **Supported formats:**
 - antiSMASH JSON files (`.json`)
@@ -23,6 +23,21 @@ The fastest way to get started. Upload files directly in your browser—no serve
 - Exploring a few genomes quickly
 - Testing the viewer
 - Analyzing single-genome results
+
+### Entries from antiSMASH DB and MIBiG
+
+The **Load data** dialog can also fetch entries by ID: a genome accession number from
+antiSMASH DB, or a versioned entry ID from MIBiG (such as `BGC0002204.3`). Each entry you
+add is listed in its tab, where it can be removed again, and its records appear in the
+**External data** window beside the uploaded files.
+
+Uploaded files and fetched entries are kept in browser storage, so they load again when
+you come back to the page, together with what was selected among them.
+
+An entry can also be added through the page URL, for example
+`?mibig=BGC0002204.3` or `?antismash_db=GCF_000725555.1`. It is added to the entries
+that are there already, and selected and shown in the viewer. The parameter is taken out
+of the URL once read; the URL does not change as you add or remove data.
 
 ## BGC Viewer API (Backend with Database)
 

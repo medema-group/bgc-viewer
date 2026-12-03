@@ -1,7 +1,7 @@
 <template>
   <div class="region-viewer-wrapper">
     <!-- Current Record Info -->
-    <div v-if="recordInfo" class="current-record-info">
+    <div v-if="recordInfo && showRecordInfo" class="current-record-info">
       <span>Current Record: {{ recordInfo.recordId }} - {{ recordInfo?.recordInfo?.description }} </span>
       <div class="file-metadata">File: {{ recordInfo.filename }}, 
         version {{ recordInfo.fileMetadata?.version || 'unknown' }}, 
@@ -83,6 +83,11 @@ export default {
       default: () => ({})
       // Expected shape: { 'PF00001': '#FF0000', ... }
     },
+    // Whether the record ID, description and file are shown above the tracks
+    showRecordInfo: {
+      type: Boolean,
+      default: true
+    },
     // Selected region ID (controlled from parent)
     selectedRegionId: {
       type: String,
@@ -138,6 +143,52 @@ export default {
     
     let regionViewer = null
     let allTrackData = {} // Store all generated tracks
+    // Whether tracks without features in view are hidden; a viewer is made per record, so the
+    // choice is kept here, and in browser storage for the next visit
+    const HIDE_EMPTY_TRACKS_KEY = 'bgc-viewer-hide-empty-tracks'
+    // On unless it was turned off
+    let hideEmptyTracks = true
+    try {
+      hideEmptyTracks = localStorage.getItem(HIDE_EMPTY_TRACKS_KEY) !== 'false'
+    } catch {
+      // Storage may be unavailable; the empty tracks are then hidden
+    }
+    const setHideEmptyTracks = (hide) => {
+      hideEmptyTracks = hide
+      try {
+        localStorage.setItem(HIDE_EMPTY_TRACKS_KEY, String(hide))
+      } catch {
+        // The choice then lasts until the page is reloaded
+      }
+    }
+    // The order of the tracks and their label modes, as chosen in the viewer, kept like the above
+    const TRACK_ORDER_KEY = 'bgc-viewer-track-order'
+    const TRACK_LABEL_MODES_KEY = 'bgc-viewer-track-label-modes'
+    const readStored = (key, fallback) => {
+      try {
+        const value = JSON.parse(localStorage.getItem(key))
+        return value ?? fallback
+      } catch {
+        return fallback
+      }
+    }
+    let trackOrder = readStored(TRACK_ORDER_KEY, [])
+    let trackLabelModes = readStored(TRACK_LABEL_MODES_KEY, {})
+    const store = (key, value) => {
+      try {
+        localStorage.setItem(key, JSON.stringify(value))
+      } catch {
+        // The choice then lasts until the page is reloaded
+      }
+    }
+    const setTrackOrder = (order) => {
+      trackOrder = order
+      store(TRACK_ORDER_KEY, order)
+    }
+    const setTrackLabelModes = (modes) => {
+      trackLabelModes = modes
+      store(TRACK_LABEL_MODES_KEY, modes)
+    }
     const selectedAnnotation = ref(null) // Track the selected annotation for highlighting
     const ANNOTATION_THRESHOLD = 500 // Max annotations to render before showing placeholder
     const REGION_ZOOM_DURATION = 1500 // Duration (ms) of the zoom out, pan and zoom in to a selected region
@@ -375,11 +426,13 @@ export default {
         ? findProtoclusterAnnotation(focusedProtocluster.value)
         : null
       if (protocluster) {
+        // Zoomed to first: the zoom filters the tracks to what is in view. Drawn before it,
+        // a new viewer would draw every feature of the record, unfiltered as it has no view yet.
+        zoomToSpan(protocluster.start, protocluster.end, duration)
         // Selected as a click on it would, so its details show and its genes are highlighted
         selectedAnnotation.value = protocluster
         updateAnnotationHighlighting()
         updateViewer()
-        zoomToSpan(protocluster.start, protocluster.end, duration)
         return
       }
       const region = props.regions.find(r => r.id === selectedRegion.value)
@@ -434,6 +487,12 @@ export default {
         // Zooming out stops at the whole record; zooming in goes down to about 100 bp
         zoomExtent: [1, Math.max(1000, (maxPos - minPos) / 100)],
         showTrackLabels: false,
+        hideEmptyTracks,
+        onHideEmptyTracksChange: setHideEmptyTracks,
+        trackOrder,
+        onTrackOrderChange: setTrackOrder,
+        trackLabelModes,
+        onTrackLabelModesChange: setTrackLabelModes,
         menuItems: getMenuItems,
         onAnnotationClick: (annotation, track) => {
           console.log('Clicked annotation:', annotation, 'on track:', track)
@@ -1060,11 +1119,14 @@ export default {
 </script>
 
 <style scoped>
+/* The scrollbar always shows: one that came and went with the feature details or the
+   height of the tracks would change the track viewer's width, which redraws it during
+   zoom transitions and between the clicks of a double click */
 .region-viewer-wrapper {
   display: flex;
   flex-direction: column;
   min-height: 100%;
-  overflow-y: auto;
+  overflow-y: scroll;
 }
 
 .current-record-info {

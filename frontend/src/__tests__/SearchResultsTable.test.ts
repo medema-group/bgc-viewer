@@ -58,7 +58,7 @@ function mountTable(props: Partial<InstanceType<typeof SearchResultsTable>['$pro
       perPage: 20,
       sort: null,
       sortableFields: ['record', 'region', 'length', 'organism'],
-      selectedHit: null,
+      selectedHits: [],
       ...props
     }
   })
@@ -67,7 +67,7 @@ function mountTable(props: Partial<InstanceType<typeof SearchResultsTable>['$pro
 describe('SearchResultsTable', () => {
   it('shows region rows with products, length, and paging status', () => {
     const wrapper = mountTable()
-    const cells = wrapper.findAll('tbody tr')[0].findAll('td').map(td => td.text())
+    const cells = wrapper.findAll('tbody tr')[0].findAll('td:not(.pick)').map(td => td.text())
 
     expect(cells).toEqual(['recA', '1', '24.0', 'NRPS, T1PKS', 'NRPS, PKS', 'Streptomyces coelicolor', 'recA.json'])
     expect(wrapper.get('.pager-status').text()).toBe('21–22 of 45 matching regions')
@@ -105,7 +105,7 @@ describe('SearchResultsTable', () => {
       },
       sortableFields: ['protocluster_number']
     })
-    expect(wrapper.findAll('thead th').map(th => th.text())).toEqual([
+    expect(wrapper.findAll('thead th:not(.pick)').map(th => th.text())).toEqual([
       'Record',
       'Region',
       'Protocluster ↕',
@@ -115,7 +115,7 @@ describe('SearchResultsTable', () => {
       'Organism',
       'File'
     ])
-    expect(wrapper.get('tbody tr').findAll('td').map(td => td.text())).toEqual([
+    expect(wrapper.get('tbody tr').findAll('td:not(.pick)').map(td => td.text())).toEqual([
       'recA', '4', '5', '12.5', 'NRPS', 'NRPS', 'Streptomyces coelicolor', 'recA.json'
     ])
     expect(wrapper.get('.pager-status').text()).toBe('1–2 of 2 matching protoclusters')
@@ -130,7 +130,7 @@ describe('SearchResultsTable', () => {
         total: 2,
         facets: {}
       },
-      selectedHit: protoclusterHit('recA', 4, 6)
+      selectedHits: [protoclusterHit('recA', 4, 6)]
     })
     expect(wrapper.findAll('tbody tr').map(row => row.classes().includes('selected'))).toEqual([false, true])
   })
@@ -168,18 +168,109 @@ describe('SearchResultsTable', () => {
     await wrapper.findAll('tbody tr')[1].trigger('click')
 
     expect(wrapper.emitted('page')).toEqual([[1], [3]])
-    expect(wrapper.emitted('select')).toEqual([[regionHit('recB', 2)]])
+    expect(wrapper.emitted('select')).toEqual([[[regionHit('recB', 2)], { exclusive: true }]])
   })
 
   it('disables paging at the ends and marks the selected row', () => {
     const wrapper = mountTable({
       page: 1,
       response: { hits: [regionHit('recA', 1)], has_more: false, total: 1, facets: {} },
-      selectedHit: regionHit('recA', 1)
+      selectedHits: [regionHit('recA', 1)]
     })
     expect(wrapper.get('[aria-label="Previous page"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[aria-label="Next page"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('tbody tr').classes()).toContain('selected')
+  })
+
+  it('offers checkboxes for regions and protoclusters, not records', () => {
+    expect(mountTable().findAll('tbody td.pick')).toHaveLength(2)
+    expect(mountTable({ level: 'protocluster', response: {
+      hits: [protoclusterHit('recA', 4, 5)], has_more: false, total: 1, facets: {}
+    } }).findAll('tbody td.pick')).toHaveLength(1)
+    const records = mountTable({ level: 'record', response: { hits: [recordHit], has_more: false, total: 1, facets: {} } })
+    expect(records.findAll('.pick')).toHaveLength(0)
+  })
+
+  describe('selecting several', () => {
+    const hits = [regionHit('recA', 1), regionHit('recB', 2), regionHit('recC', 3), regionHit('recD', 4)]
+    const response = { hits, has_more: false, total: 4, facets: {} }
+    const lastSelection = (wrapper: ReturnType<typeof mountTable>) => wrapper.emitted('select')!.slice(-1)[0][0]
+    // Whether the last selection replaces those of other windows
+    const lastExclusive = (wrapper: ReturnType<typeof mountTable>) =>
+      (wrapper.emitted('select')!.slice(-1)[0][1] as { exclusive: boolean }).exclusive
+
+    it('adds and removes hits with the checkboxes, keeping the selection order', async () => {
+      const wrapper = mountTable({ response, selectedHits: [hits[2]] })
+      expect(wrapper.findAll<HTMLInputElement>('tbody .pick input').map(box => box.element.checked))
+        .toEqual([false, false, true, false])
+
+      await wrapper.findAll('tbody .pick input')[0].trigger('click')
+      expect(lastSelection(wrapper)).toEqual([hits[2], hits[0]])
+      expect(lastExclusive(wrapper)).toBe(false)
+
+      await wrapper.findAll('tbody .pick input')[2].trigger('click')
+      expect(lastSelection(wrapper)).toEqual([])
+    })
+
+    it('does not select the row only when its checkbox is clicked', async () => {
+      const wrapper = mountTable({ response, selectedHits: [hits[0]] })
+      await wrapper.findAll('tbody .pick input')[1].trigger('click')
+      expect(wrapper.emitted('select')).toHaveLength(1)
+      expect(lastSelection(wrapper)).toEqual([hits[0], hits[1]])
+    })
+
+    it('toggles with Ctrl or Cmd-click and Space, and selects one with a plain click', async () => {
+      const wrapper = mountTable({ response, selectedHits: [hits[0]] })
+      const rows = wrapper.findAll('tbody tr')
+
+      await rows[1].trigger('click', { ctrlKey: true })
+      expect(lastSelection(wrapper)).toEqual([hits[0], hits[1]])
+      expect(lastExclusive(wrapper)).toBe(false)
+      await rows[0].trigger('click', { metaKey: true })
+      expect(lastSelection(wrapper)).toEqual([])
+      await rows[3].trigger('keydown', { key: ' ' })
+      expect(lastSelection(wrapper)).toEqual([hits[0], hits[3]])
+      await rows[2].trigger('click')
+      expect(lastSelection(wrapper)).toEqual([hits[2]])
+      expect(lastExclusive(wrapper)).toBe(true)
+    })
+
+    it('adds the hits from the last clicked one with Shift-click', async () => {
+      const wrapper = mountTable({ response })
+      const rows = wrapper.findAll('tbody tr')
+      await rows[3].trigger('click')
+      await wrapper.setProps({ selectedHits: [hits[3]] })
+      await rows[1].trigger('click', { shiftKey: true })
+      expect(lastSelection(wrapper)).toEqual([hits[3], hits[1], hits[2]])
+      expect(lastExclusive(wrapper)).toBe(false)
+    })
+
+    it('selects and deselects the whole page, keeping hits of other pages', async () => {
+      const elsewhere = regionHit('recZ', 9)
+      const wrapper = mountTable({ response, selectedHits: [elsewhere, hits[1]] })
+      const pageBox = wrapper.get<HTMLInputElement>('thead .pick input')
+      expect(pageBox.element.indeterminate).toBe(true)
+
+      await pageBox.trigger('change')
+      expect(lastSelection(wrapper)).toEqual([elsewhere, hits[1], hits[0], hits[2], hits[3]])
+
+      await wrapper.setProps({ selectedHits: [elsewhere, ...hits] })
+      expect(pageBox.element.checked).toBe(true)
+      await pageBox.trigger('change')
+      expect(lastSelection(wrapper)).toEqual([elsewhere])
+    })
+
+    it('selects only one hit at a time at the record level', async () => {
+      const records = [recordHit, { ...recordHit, record: 'recB', output_file: 'recB.json' }]
+      const wrapper = mountTable({
+        level: 'record',
+        response: { hits: records, has_more: false, total: 2, facets: {} },
+        selectedHits: [records[0]]
+      })
+      await wrapper.findAll('tbody tr')[1].trigger('click', { ctrlKey: true })
+      expect(lastSelection(wrapper)).toEqual([records[1]])
+      expect(lastExclusive(wrapper)).toBe(true)
+    })
   })
 
   it('says when nothing matches', () => {

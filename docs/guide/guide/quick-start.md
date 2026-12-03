@@ -31,12 +31,13 @@ The application will be available at http://localhost:5000
 5. Click a result to view it below, and explore the interactive visualization!
 
 To look at a few files without indexing them, or at an entry from antiSMASH DB or MIBiG,
-click **Load data** in the header. Loaded records are listed in the **Loaded data** tab next to the search results.
+click **Load data...** in the **External data** window next to the search windows, which then lists their records.
 
 ## Basic Navigation
 
-- **Zoom**: Use mouse wheel or pinch gesture
+- **Zoom**: Hold Ctrl (Cmd on macOS) and scroll, or pinch on a trackpad; scrolling alone scrolls the page
 - **Pan**: Click and drag
+- **Line up compared regions**: When several regions or protoclusters are compared, hold Ctrl (Cmd on macOS) and drag a track to shift it, or right-click it and choose **Reverse direction**. These are kept with the selection
 - **Select**: Click on genes or domains
 - **Viewer menu**: Right-click the menu button on the top right for options
 

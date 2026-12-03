@@ -6,6 +6,8 @@ type Span = Selection<HTMLSpanElement, unknown, any, any>;
 
 export type MenuItem =
   | { type: 'separator' }
+  // A title above the items, e.g. the name of what the menu is about
+  | { type: 'header'; label: string }
   | {
       type?: 'item';
       label: string;
@@ -29,12 +31,22 @@ export type ContextMenuController = {
   // Update the checkbox states of the open menu
   refresh(): void;
   toggle(): void;
+  // Open a menu of the given items at a point of the window, e.g. where it was right clicked
+  openAt(clientX: number, clientY: number, items: MenuItem[]): void;
+  hide(): void;
 };
 
 const CHECK_COLOR = '#2196F3';
+// Space kept between a menu and the edges of the browser window
+const VIEWPORT_MARGIN = 8;
+// Gap between the menu button and the menu
+const BUTTON_GAP = 4;
+// Distinguishes the document listeners of the menus of several viewers on one page
+let menuCount = 0;
 
 export function initTrackViewerContextMenu(cb: ContextMenuCallbacks): ContextMenuController {
   const body = document.body || document.documentElement;
+  const namespace = `trackviewer-context-${++menuCount}`;
 
   // Track mouse position globally for menu hiding logic
   let lastMouseEvent: MouseEvent | null = null;
@@ -119,6 +131,21 @@ export function initTrackViewerContextMenu(cb: ContextMenuCallbacks): ContextMen
           .style('margin', '4px 0');
         return;
       }
+      if (item.type === 'header') {
+        panel.append('div')
+          .attr('class', 'track-viewer-menu-header')
+          .style('padding', '6px 16px 4px')
+          .style('max-width', '280px')
+          .style('overflow', 'hidden')
+          .style('text-overflow', 'ellipsis')
+          .style('white-space', 'nowrap')
+          .style('color', '#666')
+          .style('font-size', '12px')
+          .style('font-weight', '600')
+          .style('user-select', 'none')
+          .text(item.label);
+        return;
+      }
 
       const menuItem = panel
         .append('div')
@@ -157,10 +184,11 @@ export function initTrackViewerContextMenu(cb: ContextMenuCallbacks): ContextMen
           .append('div')
           .attr('class', 'track-viewer-submenu')
           .style('display', 'none')
-          .style('max-height', '60vh')
           .style('overflow-y', 'auto')
           .style('cursor', 'default');
         stylePanel(submenu);
+        // Placed against the window, so a scrolling main menu doesn't clip it
+        submenu.style('position', 'fixed');
         renderItems(submenu, item.children);
       }
 
@@ -198,20 +226,31 @@ export function initTrackViewerContextMenu(cb: ContextMenuCallbacks): ContextMen
     });
   }
 
-  // Open a submenu beside its item, on the side where it fits
+  // Open a submenu beside its item, on the side where it fits, and within the window: moved
+  // up as far as needed, and scrolling when it is taller than the window
   function showSubmenu(submenu: Div) {
+    const node = submenu.node() as HTMLElement;
+    const item = node.parentElement!.getBoundingClientRect();
     submenu
       .style('display', 'block')
-      .style('top', '-5px')
-      .style('left', '100%')
-      .style('right', null);
-    const rect = (submenu.node() as HTMLElement).getBoundingClientRect();
-    if (rect.right > window.innerWidth) {
-      submenu.style('left', null).style('right', '100%');
-    }
-    if (rect.bottom > window.innerHeight) {
-      submenu.style('top', `${-5 - (rect.bottom - window.innerHeight) - 8}px`);
-    }
+      .style('max-height', `${Math.max(0, window.innerHeight - 2 * VIEWPORT_MARGIN)}px`);
+    const { width, height } = node.getBoundingClientRect();
+
+    const fitsRight = item.right + width <= window.innerWidth - VIEWPORT_MARGIN;
+    const fitsLeft = item.left - width >= VIEWPORT_MARGIN;
+    const left = fitsRight || !fitsLeft ? item.right : item.left - width;
+    // Its top lines up with the item's, as far as the window allows
+    const top = item.top - 5;
+
+    submenu
+      .style('left', `${clamp(left, width, window.innerWidth)}px`)
+      .style('top', `${clamp(top, height, window.innerHeight)}px`);
+  }
+
+  // A position along one axis that keeps a panel of the given size within the window,
+  // preferring its start edge when the panel is too large to fit
+  function clamp(position: number, size: number, windowSize: number): number {
+    return Math.max(VIEWPORT_MARGIN, Math.min(position, windowSize - VIEWPORT_MARGIN - size));
   }
 
   // Show button on container hover
@@ -225,23 +264,50 @@ export function initTrackViewerContextMenu(cb: ContextMenuCallbacks): ContextMen
       }
     });
 
-  function showMenuBelowButton() {
-    // Render the items afresh, as they may have changed since the menu was last open
+  // Render the items afresh, as they may have changed since the menu was last open, and
+  // show the menu; it is then placed with place()
+  function showItems(items: MenuItem[]): { width: number; height: number } {
     menu.selectAll('*').remove();
     checkboxes = [];
-    renderItems(menu, cb.getMenuItems());
+    renderItems(menu, items);
 
-    const buttonRect = (button.node() as HTMLElement).getBoundingClientRect();
+    // A menu taller than the window scrolls
+    menu
+      .style('display', 'block')
+      .style('max-height', `${Math.max(0, window.innerHeight - 2 * VIEWPORT_MARGIN)}px`)
+      .style('overflow-y', 'auto');
+    const { width, height } = (menu.node() as HTMLElement).getBoundingClientRect();
+    return { width, height };
+  }
+
+  // Place the shown menu at a point of the window, kept within it
+  function place(left: number, top: number, width: number, height: number) {
     // Add scroll offsets to get absolute position in document
     const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
     const scrollLeft = window.pageXOffset || document.documentElement.scrollLeft;
-
-    // Right-align the menu with the button
-    menu.style('display', 'block');
-    const menuWidth = (menu.node() as HTMLElement).offsetWidth;
     menu
-      .style('top', `${buttonRect.bottom + scrollTop + 4}px`)
-      .style('left', `${buttonRect.right + scrollLeft - menuWidth}px`);
+      .style('top', `${clamp(top, height, window.innerHeight) + scrollTop}px`)
+      .style('left', `${clamp(left, width, window.innerWidth) + scrollLeft}px`);
+  }
+
+  function showMenuBelowButton() {
+    const { width, height } = showItems(cb.getMenuItems());
+    const buttonRect = (button.node() as HTMLElement).getBoundingClientRect();
+
+    // Right-aligned with the button, and below it; above it when it only fits there.
+    // Otherwise it is moved up as far as needed to fit in the window.
+    const below = buttonRect.bottom + BUTTON_GAP;
+    const above = buttonRect.top - BUTTON_GAP - height;
+    const top = below + height <= window.innerHeight - VIEWPORT_MARGIN || above < VIEWPORT_MARGIN ? below : above;
+    const left = buttonRect.right - width;
+    place(left, top, width, height);
+  }
+
+  // Below and right of the point, or left of it where there is no room on the right
+  function openAt(clientX: number, clientY: number, items: MenuItem[]) {
+    const { width, height } = showItems(items);
+    const left = clientX + width <= window.innerWidth - VIEWPORT_MARGIN ? clientX : clientX - width;
+    place(left, clientY, width, height);
   }
 
   function hideMenu() {
@@ -280,19 +346,37 @@ export function initTrackViewerContextMenu(cb: ContextMenuCallbacks): ContextMen
     toggle();
   });
 
-  d3.select(body).on('click.trackviewer-context', () => {
+  d3.select(body).on(`click.${namespace}`, () => {
     hideMenu();
   });
+
+  // Pressing anywhere else, also with another mouse button, closes the menu, as does Escape
+  const isOpen = () => menu.style('display') !== 'none';
+  const pressOutside = (event: MouseEvent) => {
+    const target = event.target as Node;
+    if (isOpen() && !(menu.node() as HTMLElement).contains(target) && !(button.node() as HTMLElement).contains(target)) {
+      hideMenu();
+    }
+  };
+  const escape = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && isOpen()) hideMenu();
+  };
+  document.addEventListener('mousedown', pressOutside, true);
+  document.addEventListener('keydown', escape);
 
   return {
     destroy() {
       document.removeEventListener('mousemove', trackMouse);
+      document.removeEventListener('mousedown', pressOutside, true);
+      document.removeEventListener('keydown', escape);
       d3.select(cb.containerElement).on('mouseenter', null).on('mouseleave', null);
-      d3.select(body).on('click.trackviewer-context', null);
+      d3.select(body).on(`click.${namespace}`, null);
       menu.remove();
       button.remove();
     },
     refresh,
-    toggle
+    toggle,
+    openAt,
+    hide: hideMenu
   };
 }

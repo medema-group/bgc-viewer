@@ -1,3 +1,5 @@
+import { parseLocation } from '@/utils/location'
+
 /**
  * Base interface for BGC data providers
  * 
@@ -104,6 +106,32 @@ export interface ResistanceFeaturesResponse {
 
 export interface FeaturesResponse {
   features: Feature[]
+}
+
+/** A location range of one record: 0-based, end exclusive, as feature locations are. */
+export interface FeatureRange {
+  /** The record, as "filename:recordId" */
+  entryId: string
+  start: number
+  end: number
+}
+
+export interface FeatureRangeOptions {
+  /** Feature types to fetch, e.g. ['CDS', 'PFAM_domain']; all types without. */
+  types?: string[]
+  /** Qualifiers to leave out of the features, e.g. ['translation'] for smaller responses. */
+  excludeQualifiers?: string[]
+}
+
+/** The features overlapping a range, or why its record could not be loaded. */
+export interface FeatureRangeResult extends FeatureRange {
+  features: Feature[]
+  error?: string
+}
+
+/** Fetches the features of parts of many records at once, without loading the records into a session. */
+export interface FeatureRangeProvider {
+  getFeaturesInRanges(ranges: FeatureRange[], options?: FeatureRangeOptions): Promise<FeatureRangeResult[]>
 }
 
 export interface RegionsResponse {
@@ -306,4 +334,42 @@ export abstract class DataProvider {
    * Get resistance features for a record (not region-specific)
    */
   getResistanceFeatures(recordId: string): Promise<ResistanceFeaturesResponse>
+
+  /**
+   * Get the features overlapping ranges of records, in the order of the ranges. This
+   * takes them from each record's features, which suits providers that hold their
+   * records; the API provider asks the backend instead, for only the ranges' features.
+   */
+  async getFeaturesInRanges(ranges: FeatureRange[], options: FeatureRangeOptions = {}): Promise<FeatureRangeResult[]> {
+    const types = options.types ? new Set(options.types) : null
+    const excluded = options.excludeQualifiers ?? []
+    // Each record once, however many of its ranges are asked
+    const recordFeatures = new Map<string, Promise<Feature[]>>()
+    const featuresOf = (entryId: string) => {
+      if (!recordFeatures.has(entryId)) {
+        recordFeatures.set(entryId, this.getRecordFeatures(entryId).then(response => response.features ?? []))
+      }
+      return recordFeatures.get(entryId)!
+    }
+
+    return Promise.all(ranges.map(async ({ entryId, start, end }) => {
+      try {
+        const features = (await featuresOf(entryId))
+          .filter(feature => !types || types.has(feature.type))
+          .filter(feature => {
+            const location = parseLocation(feature.location)
+            return location !== null && location.start < end && location.end > start
+          })
+          .map(feature => {
+            if (excluded.length === 0 || !feature.qualifiers) return feature
+            const qualifiers = { ...feature.qualifiers }
+            excluded.forEach(name => { delete qualifiers[name] })
+            return { ...feature, qualifiers }
+          })
+        return { entryId, start, end, features }
+      } catch (error: any) {
+        return { entryId, start, end, features: [], error: error?.message || 'Could not load the record' }
+      }
+    }))
+  }
 }

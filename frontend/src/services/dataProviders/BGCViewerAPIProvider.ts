@@ -17,7 +17,11 @@ import {
   SearchResponse,
   SearchCriteria,
   StructuredSearchOptions,
-  FieldValuesResponse
+  FieldValuesResponse,
+  FeatureRange,
+  FeatureRangeOptions,
+  FeatureRangeProvider,
+  FeatureRangeResult
 } from './types'
 import { fetchPfamColorMap } from './colorMapUtils'
 
@@ -29,7 +33,7 @@ export interface BGCViewerAPIProviderOptions {
  * Data provider that fetches data from the BGC Viewer API
  * This is the current backend API implementation
  */
-export class BGCViewerAPIProvider extends DataProvider {
+export class BGCViewerAPIProvider extends DataProvider implements FeatureRangeProvider {
   private axiosInstance: AxiosInstance
 
   constructor(options: BGCViewerAPIProviderOptions = {}) {
@@ -197,6 +201,30 @@ export class BGCViewerAPIProvider extends DataProvider {
       `/api/records/${actualRecordId}/features`
     )
     return response.data
+  }
+
+  /**
+   * Get the features overlapping ranges of any number of records in one request,
+   * in the order of the ranges. Does not change the entry loaded in the session.
+   */
+  async getFeaturesInRanges(
+    ranges: FeatureRange[],
+    options: FeatureRangeOptions = {}
+  ): Promise<FeatureRangeResult[]> {
+    const response = await this.axiosInstance.post<{
+      results: { entry_id: string, start: number, end: number, features: FeaturesResponse['features'], error?: string }[]
+    }>('/api/features/ranges', {
+      ranges: ranges.map(({ entryId, start, end }) => ({ entry_id: entryId, start, end })),
+      ...(options.types ? { types: options.types } : {}),
+      ...(options.excludeQualifiers ? { exclude_qualifiers: options.excludeQualifiers } : {})
+    })
+    return response.data.results.map(({ entry_id, start, end, features, error }) => ({
+      entryId: entry_id,
+      start,
+      end,
+      features,
+      ...(error ? { error } : {})
+    }))
   }
 
   /**
