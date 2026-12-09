@@ -132,7 +132,20 @@
               @update:placements="trackPlacements = $event"
               @inspect="inspectItem"
               @error="handleViewerError"
-            />
+            >
+              <template #actions>
+                <button
+                  v-if="clinkerEnabled"
+                  type="button"
+                  class="clinker-button"
+                  :disabled="!canClinker"
+                  :title="clinkerTitle"
+                  @click="clinkerOpen = true"
+                >
+                  Compare in clinker
+                </button>
+              </template>
+            </MultiRegionViewer>
           </section>
           <section v-if="hasRecord" class="viewer-pane record-pane" aria-label="Record">
             <div v-if="hasMulti" class="pane-bar">
@@ -198,6 +211,14 @@
       @loaded="handleLoaded"
       @close="loadDialogOpen = false"
     />
+
+    <ClinkerDialog
+      v-if="clinkerEnabled"
+      :open="clinkerOpen"
+      :items="multiItems"
+      :item-kind="multiKind"
+      @close="clinkerOpen = false"
+    />
   </div>
 </template>
 
@@ -205,6 +226,7 @@
 import { computed, markRaw, onMounted, ref, watch } from 'vue'
 import axios from 'axios'
 import AppDialog from './components/AppDialog.vue'
+import ClinkerDialog from './components/ClinkerDialog.vue'
 import IndexCreation from './components/IndexCreation.vue'
 import IndexSelection from './components/IndexSelection.vue'
 import LoadDataDialog from './components/LoadDataDialog.vue'
@@ -213,6 +235,7 @@ import MultiRegionViewer from './components/MultiRegionViewer.vue'
 import RegionViewerContainer from './components/RegionViewerContainer.vue'
 import SearchWindow from './components/SearchWindow.vue'
 import { EXTERNAL_SOURCES } from './services/externalSources'
+import { MAX_CLINKER_ITEMS } from './services/clinker'
 import { BGCViewerAPIProvider } from '@/services/dataProviders'
 import {
   canMultiSelect,
@@ -242,6 +265,7 @@ export default {
   name: 'App',
   components: {
     AppDialog,
+    ClinkerDialog,
     IndexCreation,
     IndexSelection,
     LoadDataDialog,
@@ -398,6 +422,15 @@ export default {
       return [regions && plural(regions, 'region'), protoclusters && plural(protoclusters, 'protocluster')]
         .filter(Boolean).join(' and ')
     })
+    // The compared items in clinker, in a dialog that keeps its comparison while they stay.
+    // Only where the backend has clinker installed and switched on, as its status says.
+    const clinkerEnabled = ref(false)
+    const clinkerOpen = ref(false)
+    const canClinker = computed(() =>
+      multiItems.value.length >= 2 && multiItems.value.length <= MAX_CLINKER_ITEMS)
+    const clinkerTitle = computed(() => canClinker.value
+      ? 'Align the genes of the compared items with clinker, and show them linked'
+      : `clinker compares ${MAX_CLINKER_ITEMS} items at most`)
     const viewedRegionLabel = computed(() => {
       const region = viewedRegionId.value.replace(/^region_/, 'region ')
       if (region && initialProtoclusterNumber.value != null && viewedRegionId.value === initialRegionId.value) {
@@ -701,6 +734,7 @@ export default {
       try {
         const response = await axios.get('/api/status')
         isPublicMode.value = response.data.public_mode
+        clinkerEnabled.value = response.data.clinker_enabled === true
         console.log('Running in', isPublicMode.value ? 'PUBLIC' : 'LOCAL', 'mode')
       } catch (error) {
         console.warn('Failed to fetch status:', error)
@@ -756,6 +790,10 @@ export default {
       multiKind,
       multiCountText,
       multiRecordCount,
+      clinkerEnabled,
+      clinkerOpen,
+      canClinker,
+      clinkerTitle,
       inspectedKey,
       inspectItem,
       clearRecord,
@@ -1184,6 +1222,31 @@ html,
 }
 
 .pane-close:focus-visible {
+  outline: 2px solid #1976d2;
+  outline-offset: 1px;
+}
+
+.clinker-button {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid #b9c5cc;
+  border-radius: 4px;
+  background: #fff;
+  color: #263442;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.clinker-button:hover:not(:disabled) {
+  background: #edf2f5;
+}
+
+.clinker-button:disabled {
+  color: #9aa7b0;
+  cursor: default;
+}
+
+.clinker-button:focus-visible {
   outline: 2px solid #1976d2;
   outline-offset: 1px;
 }

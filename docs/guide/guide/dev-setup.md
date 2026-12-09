@@ -24,15 +24,19 @@ Using `uv` (recommended):
 
 ```bash
 cd backend
-uv pip install -e ".[dev]"
+uv pip install -e ".[dev,clinker]"
 ```
 
 Or using `pip`:
 
 ```bash
 cd backend
-pip install -e ".[dev]"
+pip install -e ".[dev,clinker]"
 ```
+
+The `clinker` extra is optional: it adds the clinker comparison of selected regions, and
+its tests are skipped without it. `BGCV_CLINKER=false` switches the comparison off when it
+is installed.
 
 ### Run Backend Server
 

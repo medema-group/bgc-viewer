@@ -90,7 +90,7 @@ cd backend/
 # Setup environment and install
 uv venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-uv pip install -e ".[dev]"
+uv pip install -e ".[dev,clinker]"  # clinker is optional, see below
 
 # Set up configuration if required (see below)
 
@@ -115,6 +115,10 @@ BGCV_DEBUG_MODE=False            # Enable dev/debug mode (default: False)
 BGCV_ALLOWED_ORIGINS=https://yourdomain.com # Allowed CORS origins, relevant when running a public instance
 HTTPS_ENABLED=false              # Set to 'true' in production with HTTPS
 
+# clinker comparisons of selected regions (needs the clinker extra: pip install "bgc-viewer[clinker]")
+BGCV_CLINKER=true                # Set to 'false' to switch them off (default: on when clinker is installed)
+BGCV_CLINKER_WORKERS=4           # Processes that align genes at once (default: one per CPU)
+
 # Frontend build configuration
 PUBLIC_PATH=/                    # Base path for frontend deployment (default: /). Use '/bgc-viewer/' for subpath deployment.
 
@@ -137,6 +141,20 @@ SESSION_DIR=/tmp/sessions                   # Session directory for filesystem s
 ```
 
 For more detailed configuration options, see [backend/.env.example](backend/.env.example).
+
+### clinker comparisons (optional)
+
+Selected regions or protoclusters can be compared with [clinker](https://github.com/gamcil/clinker),
+which aligns their genes on the server and links the similar ones. It is an optional extra,
+as it brings numpy, scipy and Biopython:
+
+```bash
+pip install "bgc-viewer[clinker]"
+```
+
+When it is installed, the multi-region view has a **Compare in clinker** button. Set
+`BGCV_CLINKER=false` to switch it off anyway, e.g. on a public instance, where the
+alignments would take the server's CPU time for anyone's requests.
 
 ### Running the Server
 

@@ -12,6 +12,9 @@ Install the BGC Viewer package from PyPI:
 pip install bgc-viewer
 ```
 
+To also compare selected regions with [clinker](https://github.com/gamcil/clinker), install the
+optional clinker extra instead: `pip install "bgc-viewer[clinker]"`.
+
 ### Step 2: Run the Application
 
 Start the BGC Viewer server:

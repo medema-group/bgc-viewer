@@ -1,6 +1,7 @@
 from flask import Flask, Response, jsonify, request, send_from_directory, session, stream_with_context
 from flask_cors import CORS
 from flask_session import Session
+import importlib.util
 import json
 import os
 import re
@@ -43,6 +44,23 @@ load_dotenv()
 # PUBLIC mode: Restricted access, no filesystem browsing, fixed data directory or index file.
 # LOCAL mode (default): Full access to filesystem, preprocessing, etc.
 PUBLIC_MODE = os.getenv("BGCV_PUBLIC_MODE", "false").lower() == "true"
+
+# clinker comparisons of selected regions: optional. They need the clinker extra
+# (pip install "bgc-viewer[clinker]"), and are on when it is installed, unless
+# BGCV_CLINKER is 'false'. Whether clinker is installed is checked without importing
+# it, as it brings numpy, scipy and Biopython.
+CLINKER_INSTALLED = importlib.util.find_spec("clinker") is not None
+CLINKER_SWITCHED_ON = os.getenv("BGCV_CLINKER", "true").lower() != "false"
+CLINKER_ENABLED = CLINKER_INSTALLED and CLINKER_SWITCHED_ON
+
+
+def clinker_state() -> str:
+    """Why clinker comparisons are on or off, for the startup message and errors."""
+    if not CLINKER_SWITCHED_ON:
+        return "DISABLED (BGCV_CLINKER=false)"
+    if not CLINKER_INSTALLED:
+        return 'NOT INSTALLED (pip install "bgc-viewer[clinker]")'
+    return "ENABLED"
 
 # Get the directory where this module is installed
 app_dir = Path(__file__).parent
@@ -347,6 +365,7 @@ def get_status():
             "has_loaded_data": has_loaded_data,
             "current_data_directory": current_data_root,
             "public_mode": PUBLIC_MODE,
+            "clinker_enabled": CLINKER_ENABLED,
         }
     )
 
@@ -792,6 +811,37 @@ def get_features_in_ranges():
         results.append({**item, "features": features})
 
     return jsonify({"results": results})
+
+
+@app.route("/api/clinker", methods=["POST"])
+def clinker_comparison():
+    """Compares gene clusters with clinker: its page of the comparison, as HTML.
+
+    The clusters come with their genes and protein sequences, so clusters of any source
+    can be compared, also of records loaded in the browser only. See
+    clinker_compare.parse_clusters for the request body.
+
+    Answers 404 when clinker is not installed or switched off (see CLINKER_ENABLED).
+    """
+    if not CLINKER_ENABLED:
+        return jsonify({"error": f"clinker comparisons are {clinker_state().lower()}"}), 404
+
+    # clinker brings numpy, scipy and Biopython, loaded on first use only
+    from . import clinker_compare
+
+    try:
+        clusters, identity = clinker_compare.parse_clusters(request.get_json(silent=True))
+    except clinker_compare.ClinkerRequestError as e:
+        return jsonify({"error": str(e)}), 400
+
+    try:
+        aligner = clinker_compare.align(clusters, identity)
+        page = clinker_compare.comparison_page(aligner)
+    except Exception as e:
+        app.logger.exception("clinker failed")
+        return jsonify({"error": f"clinker failed: {e}"}), 500
+
+    return Response(page, mimetype="text/html")
 
 
 @app.route("/api/version")
@@ -1552,7 +1602,9 @@ def main():
     else:
         print("Session-based database management: ENABLED")
 
-    host = os.environ.get("BGCV_HOST", "localhost")
+    print(f"clinker comparisons: {clinker_state()}")
+
+    host =os.environ.get("BGCV_HOST", "localhost")
     port = int(os.environ.get("BGCV_PORT", 5005))
     debug_mode = os.getenv("BGCV_DEBUG_MODE", "False").lower() == "true"
 

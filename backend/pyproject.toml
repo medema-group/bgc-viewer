@@ -43,6 +43,9 @@ dev = [
 redis = [
     "redis>=5.0.0",
 ]
+clinker = [
+    "clinker>=0.0.32",
+]
 
 [project.scripts]
 bgc-viewer = "bgc_viewer.app:main"

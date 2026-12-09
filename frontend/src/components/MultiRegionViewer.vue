@@ -9,6 +9,8 @@
           · Loading {{ loadedCount.toLocaleString() }} of {{ items.length.toLocaleString() }}...
         </span>
       </p>
+      <!-- Actions of the caller on the compared items -->
+      <slot name="actions" />
       <label class="switch" title="Show the Pfam domains on the genes, which are then grey">
         <input v-model="withDomains" type="checkbox" role="switch">
         <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
