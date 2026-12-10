@@ -28,7 +28,7 @@ The application will be available at http://localhost:5005
 ### Step 3: Load Your Data
 
 1. Open http://localhost:5005 in your browser
-2. Click **Index** in the header, then "Select folder to index" to preprocess your antiSMASH JSON files
+2. Click **Settings** in the header, and in its **Index** tab "Select folder to index" to preprocess your antiSMASH JSON files
 3. Select your data folder and wait for preprocessing to complete
 4. The records of the new index are listed under **Results**; search them with the query builder above
 5. Click a result to view it below, and explore the interactive visualization!

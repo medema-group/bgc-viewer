@@ -78,7 +78,7 @@ Recursively indexes JSON files, including compressed files, into SQLite and a si
 When running BGC Viewer locally:
 
 1. Start the application: `python -m bgc_viewer.app`
-2. Click **Index** in the header
+2. Click **Settings** in the header, and choose the **Index** tab
 3. Click "Select folder to index" and select the directory containing your antiSMASH output
 4. Start preprocessing and monitor its progress in the dialog
 5. Once complete, the new index opens and its records are listed under **Results**

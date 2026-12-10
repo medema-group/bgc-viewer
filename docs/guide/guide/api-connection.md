@@ -10,16 +10,16 @@ when the other server has a viewer of its own.
 
 ## Choosing an API
 
-1. Click **API** in the header
+1. Click **Settings** in the header, and choose the **API** tab
 2. Enter the address of the other server, such as `https://bgc-viewer.example.org`, and click **Connect**
 
 The page reloads with the new API, and your browser remembers the choice. Searches and the last
-opened index are kept for each API separately. **Return to the default API** in the same dialog
+opened index are kept for each API separately. **Return to the default API** in the same tab
 goes back.
 
 Only connect to APIs you trust: they receive your searches, and the genes you compare in clinker.
 
-When the connection fails, the dialog tells why. Common causes:
+When the connection fails, the tab tells why. Common causes:
 
 - **The API does not allow the page.** See [below](#allowing-other-frontends).
 - **The page came over `https`, and the API uses `http`.** Browsers block this, except for an
@@ -34,7 +34,7 @@ On a server whose viewer should only use its own API, set:
 BGCV_CUSTOM_API=false
 ```
 
-The **API** button is then gone, and an API that a user chose earlier is ignored. This only
+The **API** tab is then gone, and an API that a user chose earlier is ignored. This only
 configures the viewer that this server offers. To control who can use the API of this server,
 see the next section.
 

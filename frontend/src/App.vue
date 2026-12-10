@@ -3,26 +3,6 @@
     <!-- Header spanning full width -->
     <header class="app-header">
       <h1>BGC Viewer</h1>
-      <div class="header-actions">
-        <button
-          v-if="!isPublicMode"
-          type="button"
-          class="header-button"
-          :title="selectedIndexPath || 'No index open'"
-          @click="indexDialogOpen = true"
-        >
-          Index<span v-if="indexName" class="header-button-detail">{{ indexName }}</span>
-        </button>
-        <button
-          v-if="apiConnection.allowCustom"
-          type="button"
-          class="header-button"
-          :title="apiConnection.error || apiConnection.url || 'The default API'"
-          @click="apiDialogOpen = true"
-        >
-          API<span class="header-button-detail">{{ apiName }}</span>
-        </button>
-      </div>
       <div class="header-tools">
         <nav class="header-links">
           <a href="https://medema-group.github.io/bgc-viewer/" target="_blank" rel="noopener noreferrer">Docs</a>
@@ -31,6 +11,20 @@
           •
         </nav>
         <VersionInfo />
+        <button
+          v-if="canSet"
+          type="button"
+          class="header-button"
+          :title="settingsTitle"
+          @click="openSettings()"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 4.5h6.5M12.5 4.5H14M2 11.5h1.5M7.5 11.5H14" />
+            <circle cx="10.5" cy="4.5" r="2" />
+            <circle cx="5.5" cy="11.5" r="2" />
+          </svg>
+          Settings
+        </button>
       </div>
     </header>
 
@@ -56,13 +50,15 @@
               :viewing="viewingWindows.includes(item.id)"
               :can-choose-index="!isPublicMode"
               :no-api="apiConnection.error"
+              :can-choose-api="apiConnection.allowCustom"
               @expand="focusWindow(item.id)"
               @minimize="focusViewer"
               @close="closeSearch(item.id)"
               @duplicate="workspace.duplicateSearch(item.id)"
               @update:label="item.search.label = $event"
               @select-hits="(hits, options) => handleSearchSelected(item.search, hits, options)"
-              @open-index="indexDialogOpen = true"
+              @open-index="openSettings('index')"
+              @open-api="openSettings('api')"
             />
             <ExternalDataWindow
               v-else
@@ -237,36 +233,12 @@
       </div>
     </main>
 
-    <AppDialog
-      v-if="!isPublicMode"
-      :open="indexDialogOpen"
-      title="Index"
-      @close="indexDialogOpen = false"
-    >
-      <!-- Index selection stays mounted, as it reopens the last used index on startup -->
-      <IndexSelection
-        v-show="!folderForIndexing"
-        :index-path="selectedIndexPath"
-        @index-changed="handleIndexChanged"
-        @create-index-for-folder="handleCreateIndexForFolder"
-      />
-      <IndexCreation
-        v-if="folderForIndexing"
-        :folder-path="folderForIndexing"
-        :index-path="indexPathForCreation"
-        :available-files="availableFiles"
-        :is-loading-files="isLoadingFiles"
-        :needs-preprocessing="needsPreprocessing"
-        @preprocessing-completed="handlePreprocessingCompleted"
-        @folder-changed="handleFolderForIndexingChanged"
-        @cancel="handleCancelIndexCreation"
-      />
-    </AppDialog>
-
-    <ApiDialog
-      v-if="apiConnection.allowCustom"
-      :open="apiDialogOpen"
-      @close="apiDialogOpen = false"
+    <SettingsDialog
+      v-model:tab="settingsTab"
+      :open="settingsOpen"
+      :index-path="selectedIndexPath"
+      @index-changed="handleIndexChanged"
+      @close="settingsOpen = false"
     />
 
     <LoadDataDialog
@@ -288,20 +260,18 @@
 
 <script>
 import { computed, markRaw, onMounted, ref, watch } from 'vue'
-import AppDialog from './components/AppDialog.vue'
-import ApiDialog from './components/ApiDialog.vue'
 import ClinkerDialog from './components/ClinkerDialog.vue'
-import IndexCreation from './components/IndexCreation.vue'
-import IndexSelection from './components/IndexSelection.vue'
 import LoadDataDialog from './components/LoadDataDialog.vue'
 import ExternalDataWindow from './components/ExternalDataWindow.vue'
 import MultiRegionViewer from './components/MultiRegionViewer.vue'
 import RegionViewerContainer from './components/RegionViewerContainer.vue'
 import SearchWindow from './components/SearchWindow.vue'
+import SettingsDialog from './components/SettingsDialog.vue'
 import VersionInfo from './components/VersionInfo.vue'
 import { api, apiConnection, apiSettled, apiStorage, browserStorage } from './services/api'
 import { EXTERNAL_SOURCES } from './services/externalSources'
 import { MAX_CLINKER_ITEMS } from './services/clinker'
+import { settingsTabs } from './services/settings'
 import { BGCViewerAPIProvider } from '@/services/dataProviders'
 import {
   canMultiSelect,
@@ -330,25 +300,16 @@ const providerKey = (provider) => {
 export default {
   name: 'App',
   components: {
-    AppDialog,
-    ApiDialog,
     ClinkerDialog,
-    IndexCreation,
-    IndexSelection,
     LoadDataDialog,
     ExternalDataWindow,
     MultiRegionViewer,
     RegionViewerContainer,
     SearchWindow,
+    SettingsDialog,
     VersionInfo
   },
   setup() {
-    // The API in use, and the dialog to choose another one
-    const apiDialogOpen = ref(false)
-    const apiName = computed(() => {
-      if (apiConnection.state === 'unavailable') return 'none'
-      return apiConnection.custom ? apiConnection.url.replace(/^https?:\/\//, '') || 'this server' : 'default'
-    })
     // Until the API tells its mode, and without one, its file system is not offered
     const isPublicMode = computed(() => apiConnection.publicMode)
 
@@ -366,15 +327,21 @@ export default {
       window.history.replaceState(window.history.state, '', pageUrl)
     }
 
-    // Index selection and creation, in the index dialog
-    const indexDialogOpen = ref(false)
+    // The settings: the open index, where it can be chosen, and the API in use
+    const settingsOpen = ref(false)
+    const settingsTab = ref('index')
+    const canSet = computed(() => settingsTabs().length > 0)
+    const openSettings = (tab = settingsTab.value) => {
+      settingsTab.value = tab
+      settingsOpen.value = true
+    }
     const selectedIndexPath = ref('')
-    const folderForIndexing = ref('')
-    const indexPathForCreation = ref('')
-    const availableFiles = ref([])
-    const isLoadingFiles = ref(false)
-    const needsPreprocessing = ref(false)
-    const indexName = computed(() => selectedIndexPath.value.split(/[\\/]/).pop() || '')
+    // What is set, for the button of the settings
+    const settingsTitle = computed(() => [
+      !isPublicMode.value && `Index: ${selectedIndexPath.value || 'none open'}`,
+      apiConnection.allowCustom
+        && `API: ${apiConnection.state === 'unavailable' ? 'not connected' : apiConnection.url || 'this server'}`
+    ].filter(Boolean).join('\n'))
 
     // The backend index is searched in any number of search windows; external files
     // and accessions are listed beside them in a window of their own
@@ -760,37 +727,9 @@ export default {
 
     const handleIndexChanged = async (indexPath) => {
       selectedIndexPath.value = indexPath
-      indexDialogOpen.value = false
+      // An index that was chosen in the settings, or the last used one, as the page starts
+      if (settingsTab.value === 'index') settingsOpen.value = false
       await openIndex(indexPath)
-    }
-
-    const resetIndexCreation = () => {
-      folderForIndexing.value = ''
-      indexPathForCreation.value = ''
-      availableFiles.value = []
-      isLoadingFiles.value = false
-      needsPreprocessing.value = false
-    }
-
-    const handleCreateIndexForFolder = ({ folderPath, indexPath, files }) => {
-      folderForIndexing.value = folderPath
-      indexPathForCreation.value = indexPath || ''
-      availableFiles.value = files.availableFiles || []
-      isLoadingFiles.value = files.isLoadingFiles || false
-      needsPreprocessing.value = files.needsPreprocessing || false
-    }
-
-    const handleFolderForIndexingChanged = (newFolderPath) => {
-      folderForIndexing.value = newFolderPath
-    }
-
-    const handlePreprocessingCompleted = async (indexPath) => {
-      resetIndexCreation()
-      await handleIndexChanged(indexPath)
-    }
-
-    const handleCancelIndexCreation = () => {
-      resetIndexCreation()
     }
 
     const handleRegionChanged = (regionId) => {
@@ -820,25 +759,21 @@ export default {
         if (hasView.value) applySelection()
         return
       }
-      // Public mode serves one fixed index; in local mode the index dialog opens
+      // Public mode serves one fixed index; in local mode the index settings open
       // the last used index and reports it through handleIndexChanged
       if (isPublicMode.value) await openIndex('')
     })
 
     return {
       apiConnection,
-      apiName,
-      apiDialogOpen,
+      settingsOpen,
+      settingsTab,
+      settingsTitle,
+      canSet,
+      openSettings,
       isPublicMode,
       urlAccessions,
-      indexDialogOpen,
       selectedIndexPath,
-      indexName,
-      folderForIndexing,
-      indexPathForCreation,
-      availableFiles,
-      isLoadingFiles,
-      needsPreprocessing,
       workspace,
       trackPlacements: workspace.trackPlacements,
       windows,
@@ -885,10 +820,6 @@ export default {
       handleExternalPartsSelected,
       handleLoaded,
       handleIndexChanged,
-      handleCreateIndexForFolder,
-      handleFolderForIndexingChanged,
-      handlePreprocessingCompleted,
-      handleCancelIndexCreation,
       handleRegionChanged,
       handleAnnotationClicked,
       handleViewerError
@@ -943,19 +874,12 @@ html,
   font-size: 24px;
 }
 
-.header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
-}
-
 .header-button {
   display: inline-flex;
-  max-width: 320px;
   height: 34px;
   align-items: center;
   gap: 6px;
+  margin-left: 10px;
   padding: 0 12px;
   border: 1px solid #aebbc4;
   border-radius: 4px;
@@ -967,6 +891,15 @@ html,
   font-weight: 600;
 }
 
+.header-button svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.5;
+}
+
 .header-button:hover {
   background: #edf2f5;
 }
@@ -974,14 +907,6 @@ html,
 .header-button:focus-visible {
   outline: 2px solid #1976d2;
   outline-offset: 1px;
-}
-
-.header-button-detail {
-  overflow: hidden;
-  color: #687681;
-  font-weight: 400;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .header-tools {

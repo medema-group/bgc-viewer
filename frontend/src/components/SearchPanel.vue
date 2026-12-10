@@ -12,6 +12,9 @@
           <button v-if="canChooseIndex" type="button" class="secondary-button" @click="emit('open-index')">
             Choose an index
           </button>
+          <button v-if="noApi && canChooseApi" type="button" class="secondary-button" @click="emit('open-api')">
+            Choose an API
+          </button>
         </template>
       </div>
 
@@ -125,13 +128,17 @@ const props = withDefaults(defineProps<{
   canChooseIndex?: boolean
   /** Why there is no API to search, if there is none. */
   noApi?: string
+  /** Whether another API can be chosen here. */
+  canChooseApi?: boolean
 }>(), {
   canChooseIndex: false,
-  noApi: ''
+  noApi: '',
+  canChooseApi: false
 })
 
 const emit = defineEmits<{
   (event: 'open-index'): void
+  (event: 'open-api'): void
 }>()
 
 const state = props.search.state

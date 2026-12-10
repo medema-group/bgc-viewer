@@ -383,8 +383,7 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 15px;
-  border-bottom: 1px solid #e0e0e0;
+  padding: 12px 12px 6px;
 }
 
 /* Current Index Section */

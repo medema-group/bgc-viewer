@@ -33,7 +33,9 @@
       :search="search"
       :can-choose-index="canChooseIndex"
       :no-api="noApi"
+      :can-choose-api="canChooseApi"
       @open-index="emit('open-index')"
+      @open-api="emit('open-api')"
     />
 
     <section v-if="state.schema || state.response" class="results-section" aria-label="Search results">
@@ -80,12 +82,15 @@ const props = withDefaults(defineProps<{
   canChooseIndex?: boolean
   /** Why there is no API to search, if there is none. */
   noApi?: string
+  /** Whether another API can be chosen here. */
+  canChooseApi?: boolean
 }>(), {
   compact: false,
   viewing: false,
   active: false,
   canChooseIndex: false,
-  noApi: ''
+  noApi: '',
+  canChooseApi: false
 })
 
 const emit = defineEmits<{
@@ -96,6 +101,7 @@ const emit = defineEmits<{
   (event: 'update:label', label: string): void
   (event: 'select-hits', hits: SearchHit[], options: SelectOptions): void
   (event: 'open-index'): void
+  (event: 'open-api'): void
 }>()
 
 const state = props.search.state
