@@ -89,8 +89,8 @@ then its own API, and `BGCV_CUSTOM_API` is used instead of this file.
 
 ## Versions
 
-The frontend, the backend and the REST API have versions of their own. The header shows those of
-the frontend and of the API it is connected to. Whether they fit depends on the API version,
+The frontend, the backend and the REST API have versions of their own. The header shows that
+of the frontend (the viewer), and all three in the tooltip of the info icon beside it. Whether they fit depends on the API version,
 such as `1.0`:
 
 - The first number has to be the one that the frontend needs

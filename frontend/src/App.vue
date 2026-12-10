@@ -24,17 +24,13 @@
         </button>
       </div>
       <div class="header-tools">
-        <div class="version-info">
-          Viewer v{{ FRONTEND_VERSION }} ·
-          <span v-if="apiConnection.state === 'connected'" :title="`Provided by BGC Viewer backend v${apiConnection.backendVersion}`">API v{{ apiConnection.apiVersion }}</span>
-          <span v-else-if="apiConnection.state === 'connecting'">Connecting...</span>
-          <span v-else :title="apiConnection.error">No API</span>
-        </div>
         <nav class="header-links">
-          •<a href="https://medema-group.github.io/bgc-viewer/" target="_blank" rel="noopener noreferrer">Docs</a>
+          <a href="https://medema-group.github.io/bgc-viewer/" target="_blank" rel="noopener noreferrer">Docs</a>
           •<a href="https://research-software-directory.org/projects/big-views" target="_blank" rel="noopener noreferrer">Project</a>
           •<a href="https://github.com/medema-group/bgc-viewer" target="_blank" rel="noopener noreferrer">GitHub</a>
+          •
         </nav>
+        <VersionInfo />
       </div>
     </header>
 
@@ -302,7 +298,8 @@ import ExternalDataWindow from './components/ExternalDataWindow.vue'
 import MultiRegionViewer from './components/MultiRegionViewer.vue'
 import RegionViewerContainer from './components/RegionViewerContainer.vue'
 import SearchWindow from './components/SearchWindow.vue'
-import { FRONTEND_VERSION, api, apiConnection, apiSettled, apiStorage, browserStorage } from './services/api'
+import VersionInfo from './components/VersionInfo.vue'
+import { api, apiConnection, apiSettled, apiStorage, browserStorage } from './services/api'
 import { EXTERNAL_SOURCES } from './services/externalSources'
 import { MAX_CLINKER_ITEMS } from './services/clinker'
 import { BGCViewerAPIProvider } from '@/services/dataProviders'
@@ -342,7 +339,8 @@ export default {
     ExternalDataWindow,
     MultiRegionViewer,
     RegionViewerContainer,
-    SearchWindow
+    SearchWindow,
+    VersionInfo
   },
   setup() {
     // The API in use, and the dialog to choose another one
@@ -828,7 +826,6 @@ export default {
     })
 
     return {
-      FRONTEND_VERSION,
       apiConnection,
       apiName,
       apiDialogOpen,
@@ -991,16 +988,9 @@ html,
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 16px;
+  gap: 5px;
   min-width: 0;
   margin-left: auto;
-}
-
-.app-header .version-info {
-  color: #666;
-  font-size: 0.85rem;
-  font-weight: 500;
-  white-space: nowrap;
 }
 
 @media (max-width: 900px) {
@@ -1019,7 +1009,9 @@ html,
 .header-links {
   color: #777;
   display: flex;
+  align-items: center;
   gap: 5px;
+  font-size: 0.9rem;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1028,7 +1020,6 @@ html,
 .header-links a {
   color: #1976d2;
   text-decoration: none;
-  font-size: 0.9rem;
   font-weight: 500;
   transition: color 0.2s;
 }
