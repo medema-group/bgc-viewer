@@ -52,7 +52,7 @@
 
 <script>
 import { ref, watch } from 'vue'
-import axios from 'axios'
+import { api } from '@/services/api'
 
 export default {
   name: 'FolderSelectionDialog',
@@ -90,7 +90,7 @@ export default {
       browserError.value = ''
       
       try {
-        const response = await axios.get('/api/browse', {
+        const response = await api.get('/api/browse', {
           params: { path: path }
         })
         
@@ -125,7 +125,7 @@ export default {
       if (!currentBrowserPath.value) return
       
       try {
-        const response = await axios.post('/api/scan-folder', {
+        const response = await api.post('/api/scan-folder', {
           path: currentBrowserPath.value
         })
         
@@ -145,7 +145,7 @@ export default {
     
     const selectDatabaseFile = async (dbPath) => {
       try {
-        const response = await axios.post('/api/select-database', {
+        const response = await api.post('/api/select-database', {
           path: dbPath
         })
         

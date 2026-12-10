@@ -78,7 +78,7 @@
 
 <script>
 import { ref, onMounted, computed, watch } from 'vue'
-import axios from 'axios'
+import { api, apiStorage } from '@/services/api'
 import FolderSelectionDialog from './FolderSelectionDialog.vue'
 
 export default {
@@ -120,7 +120,7 @@ export default {
     
     const fetchVersion = async () => {
       try {
-        const response = await axios.get('/api/version')
+        const response = await api.get('/api/version')
         currentVersion.value = response.data.version
       } catch (error) {
         console.error('Failed to fetch version:', error)
@@ -145,7 +145,7 @@ export default {
     
     const saveLastIndexPath = (indexPath) => {
       try {
-        localStorage.setItem(STORAGE_KEY, indexPath)
+        apiStorage()?.setItem(STORAGE_KEY, indexPath)
         console.log('Saved index path to localStorage:', indexPath)
       } catch (error) {
         console.warn('Failed to save last index path to localStorage:', error)
@@ -154,7 +154,7 @@ export default {
     
     const loadLastIndexPath = () => {
       try {
-        const savedIndexPath = localStorage.getItem(STORAGE_KEY)
+        const savedIndexPath = apiStorage()?.getItem(STORAGE_KEY)
         console.log('Loaded index path from localStorage:', savedIndexPath)
         return savedIndexPath
       } catch (error) {
@@ -168,7 +168,7 @@ export default {
       const lastIndexPath = loadLastIndexPath()
       if (lastIndexPath) {
         try {
-          const response = await axios.post('/api/select-database', {
+          const response = await api.post('/api/select-database', {
             path: lastIndexPath
           })
           
@@ -194,7 +194,7 @@ export default {
       // If no saved index or saved index failed, try the default location
       try {
         const defaultIndexPath = '../data/attributes.db'
-        const response = await axios.post('/api/select-database', {
+        const response = await api.post('/api/select-database', {
           path: defaultIndexPath
         })
         
@@ -255,7 +255,7 @@ export default {
         
         // Fetch the list of JSON files from the API
         try {
-          const response = await axios.post('/api/scan-folder', {
+          const response = await api.post('/api/scan-folder', {
             path: folderPath
           })
           
@@ -288,7 +288,7 @@ export default {
         
         // Fetch the list of JSON files from the API
         try {
-          const response = await axios.post('/api/scan-folder', {
+          const response = await api.post('/api/scan-folder', {
             path: folderPath
           })
           
@@ -330,7 +330,7 @@ export default {
     watch(() => props.indexPath, async (newPath) => {
       if (newPath && newPath !== currentIndexPath.value) {
         try {
-          const response = await axios.post('/api/select-database', {
+          const response = await api.post('/api/select-database', {
             path: newPath
           })
           

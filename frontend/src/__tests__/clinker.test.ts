@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import axios from 'axios'
+import { api } from '@/services/api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import ClinkerDialog from '@/components/ClinkerDialog.vue'
@@ -7,7 +7,7 @@ import { clinkerCluster, clinkerClusters, runClinker } from '@/services/clinker'
 import type { FeatureRange, FeatureRangeOptions } from '@/services/dataProviders/types'
 import type { MultiViewItem } from '@/services/searchNavigation'
 
-vi.mock('axios')
+vi.mock('@/services/api', () => ({ api: { post: vi.fn() } }))
 
 const item = (record: string, region: number, start: number, end: number, provider?: any): MultiViewItem => ({
   key: `${record}.json:${record}:r${region}`,
@@ -85,40 +85,40 @@ describe('clinkerClusters', () => {
 })
 
 describe('runClinker', () => {
-  afterEach(() => { vi.mocked(axios.post).mockReset() })
+  afterEach(() => { vi.mocked(api.post).mockReset() })
 
   it('posts the clusters and returns clinker\'s page', async () => {
-    vi.mocked(axios.post).mockResolvedValue({ data: '<html>clinker</html>' })
+    vi.mocked(api.post).mockResolvedValue({ data: '<html>clinker</html>' })
     await expect(runClinker([], { identity: 0.5 })).resolves.toBe('<html>clinker</html>')
-    expect(axios.post).toHaveBeenCalledWith('/api/clinker', { clusters: [], identity: 0.5 }, { baseURL: '', responseType: 'text' })
+    expect(api.post).toHaveBeenCalledWith('/api/clinker', { clusters: [], identity: 0.5 }, { responseType: 'text' })
   })
 
   it('gives the backend\'s error, which comes as text', async () => {
-    vi.mocked(axios.post).mockRejectedValue({ message: 'Request failed', response: { data: '{"error": "At most 25 clusters"}' } })
+    vi.mocked(api.post).mockRejectedValue({ message: 'Request failed', response: { data: '{"error": "At most 25 clusters"}' } })
     await expect(runClinker([])).rejects.toThrow('At most 25 clusters')
   })
 })
 
 describe('ClinkerDialog', () => {
   afterEach(() => {
-    vi.mocked(axios.post).mockReset()
+    vi.mocked(api.post).mockReset()
     document.body.innerHTML = ''
   })
 
   const items = [item('recA', 1, 0, 1000), item('recB', 2, 0, 500)]
 
   it('runs clinker when opened, and shows its page in a sandboxed frame', async () => {
-    vi.mocked(axios.post).mockResolvedValue({ data: '<html>page</html>' })
+    vi.mocked(api.post).mockResolvedValue({ data: '<html>page</html>' })
     const wrapper = mount(ClinkerDialog, {
       props: { open: false, items, dataProvider: fakeProvider(), itemKind: 'region' },
       attachTo: document.body
     })
     await flushPromises()
-    expect(axios.post).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
 
     await wrapper.setProps({ open: true })
     await flushPromises()
-    expect(axios.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledTimes(1)
     const frame = wrapper.find('iframe')
     expect(frame.attributes('srcdoc')).toBe('<html>page</html>')
     // Never with allow-same-origin, which would let the page reach the app
@@ -128,14 +128,14 @@ describe('ClinkerDialog', () => {
     await wrapper.setProps({ open: false })
     await wrapper.setProps({ open: true })
     await flushPromises()
-    expect(axios.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledTimes(1)
 
     // Other items are compared anew
     await wrapper.setProps({ open: false })
     await wrapper.setProps({ items: [...items, item('recC', 1, 0, 800)] })
     await wrapper.setProps({ open: true })
     await flushPromises()
-    expect(axios.post).toHaveBeenCalledTimes(2)
+    expect(api.post).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
 
@@ -145,7 +145,7 @@ describe('ClinkerDialog', () => {
       attachTo: document.body
     })
     await flushPromises()
-    expect(axios.post).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('recBad r1: Record not found')
     expect(wrapper.text()).toContain('at least two items')
     expect(wrapper.find('iframe').exists()).toBe(false)

@@ -1,6 +1,6 @@
 {
   "name": "@medemagroup/bgc-viewer-components",
-  "version": "0.3.0",
+  "version": "0.3.7",
   "description": "Reusable web components for visualizing biosynthetic gene clusters",
   "main": "./dist/web-components/bgc-viewer-components.umd.js",
   "module": "./dist/web-components/bgc-viewer-components.es.js",
@@ -15,6 +15,7 @@
   },
   "files": [
     "dist/web-components/**/*",
+    "!dist/web-components/config.json",
     "README.md",
     "LICENSE"
   ],

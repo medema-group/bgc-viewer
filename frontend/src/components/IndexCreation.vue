@@ -73,7 +73,7 @@
 
 <script>
 import { ref, computed, onMounted } from 'vue'
-import axios from 'axios'
+import { api } from '@/services/api'
 import FolderSelectionDialog from './FolderSelectionDialog.vue'
 import PreprocessingStatus from './PreprocessingStatus.vue'
 import FileSelector from './FileSelector.vue'
@@ -130,7 +130,7 @@ export default {
       }
       
       try {
-        const response = await axios.post('/api/check_file_exists', {
+        const response = await api.post('/api/check_file_exists', {
           path: indexPath.value
         })
         indexFileExists.value = response.data.exists

@@ -23,11 +23,11 @@ Start the BGC Viewer server:
 bgc-viewer
 ```
 
-The application will be available at http://localhost:5000
+The application will be available at http://localhost:5005
 
 ### Step 3: Load Your Data
 
-1. Open http://localhost:5000 in your browser
+1. Open http://localhost:5005 in your browser
 2. Click **Index** in the header, then "Select folder to index" to preprocess your antiSMASH JSON files
 3. Select your data folder and wait for preprocessing to complete
 4. The records of the new index are listed under **Results**; search them with the query builder above
@@ -47,5 +47,6 @@ click **Load data...** in the **External data** window next to the search window
 ## Need Help?
 
 - [Developer Setup](./dev-setup.md) - If you want to contribute or modify the code
+- [Connecting to an API](./api-connection.md) - Use the viewer with the data of another server, or without one
 - [Configuration Options](./configuration.md) - Customize the application
 - [REST API Reference](../api/overview.md) - Use BGC Viewer as an API

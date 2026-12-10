@@ -2,7 +2,7 @@
 // their protein sequences, are fetched from each item's own source, so items of records
 // loaded in the browser can be compared too, and sent to /api/clinker, which answers
 // with clinker's page of the comparison. Part of the app only, not of the web components.
-import axios from 'axios'
+import { api } from '@/services/api'
 import type { Feature } from './dataProviders/types'
 import type { MultiViewItem, MultiViewProvider } from './searchNavigation'
 import { featureLabel } from './multiView'
@@ -106,12 +106,12 @@ export async function clinkerClusters(
 }
 
 /** clinker's page of the comparison of the clusters, as HTML. */
-export async function runClinker(clusters: ClinkerCluster[], options: { identity?: number; baseURL?: string } = {}): Promise<string> {
+export async function runClinker(clusters: ClinkerCluster[], options: { identity?: number } = {}): Promise<string> {
   try {
-    const response = await axios.post<string>('/api/clinker', {
+    const response = await api.post<string>('/api/clinker', {
       clusters,
       ...(options.identity != null ? { identity: options.identity } : {})
-    }, { baseURL: options.baseURL ?? '', responseType: 'text' })
+    }, { responseType: 'text' })
     return response.data
   } catch (error: any) {
     // Errors come as JSON, read as text

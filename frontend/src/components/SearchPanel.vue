@@ -4,7 +4,8 @@
       <div v-if="!state.schema" class="index-note">
         <p v-if="state.schemaLoading">Loading fields...</p>
         <template v-else>
-          <p v-if="state.schemaError" class="error" role="alert">
+          <p v-if="noApi" class="error">No API to search: {{ noApi }}</p>
+          <p v-else-if="state.schemaError" class="error" role="alert">
             <strong>{{ state.schemaError.code }}</strong>: {{ state.schemaError.message }}
           </p>
           <p v-else>No index is open.</p>
@@ -122,8 +123,11 @@ const props = withDefaults(defineProps<{
   search: AdvancedSearch
   /** Whether the index can be chosen here, which public mode does not allow. */
   canChooseIndex?: boolean
+  /** Why there is no API to search, if there is none. */
+  noApi?: string
 }>(), {
-  canChooseIndex: false
+  canChooseIndex: false,
+  noApi: ''
 })
 
 const emit = defineEmits<{

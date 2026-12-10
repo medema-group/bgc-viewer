@@ -6,6 +6,10 @@
       <a :href="sourceConfig.homepage" target="_blank" rel="noopener noreferrer">{{ sourceConfig.name }}</a>
     </p>
 
+    <p v-if="apiConnection.state === 'unavailable'" class="help-text">
+      Entries are fetched through an API, and none is connected.
+    </p>
+
     <form class="accession-form" @submit.prevent="submit">
       <input
         v-model="accession"
@@ -17,7 +21,7 @@
       <button
         type="submit"
         class="load-btn"
-        :disabled="!accession.trim() || pending.includes(accession.trim())"
+        :disabled="apiConnection.state === 'unavailable' || !accession.trim() || pending.includes(accession.trim())"
       >
         Add
       </button>
@@ -63,6 +67,7 @@
 // files, and the whole list is sent on every change. An entry that is added, also one
 // that was there already, is sent to be selected.
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { apiConnection, apiSettled, apiUrl } from '@/services/api'
 import { EXTERNAL_SOURCES } from '@/services/externalSources'
 import { fileStorage } from '@/services/fileStorage'
 import type { LoadedFile } from '@/composables/useExternalRecords'
@@ -118,7 +123,9 @@ async function fetchEntry(acc: string): Promise<Entry> {
   controllers.add(controller)
   try {
     // Fetched via the backend, as the external sources don't allow cross-origin requests
-    const response = await fetch(`/api/${props.source}/${acc}`, { signal: controller.signal })
+    await apiSettled()
+    if (apiConnection.state === 'unavailable') throw new Error(`Could not load ${acc}, as no API is connected`)
+    const response = await fetch(apiUrl(`/api/${props.source}/${acc}`), { signal: controller.signal })
     if (!response.ok) {
       const body = await response.json().catch(() => ({}))
       throw new Error(body.error || `Failed to fetch ${acc} (HTTP ${response.status})`)

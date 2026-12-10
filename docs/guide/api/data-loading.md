@@ -113,17 +113,22 @@ console.log(`Loaded ${result.record_info.feature_count} features`);
 
 ## Get Version
 
-Get application version information.
+Get the version of the backend, and of the REST API it offers.
 
 **Endpoint:** `GET /api/version`
 
 **Response:**
 ```json
 {
-  "version": "0.2.0",
+  "version": "0.3.7",
+  "api_version": "1.0",
   "name": "BGC Viewer"
 }
 ```
+
+**Fields:**
+- `version` - Version of the backend package
+- `api_version` - Version of the REST API, as major.minor: a new minor version adds to the API, a new major version breaks existing clients
 
 **Example:**
 ```javascript

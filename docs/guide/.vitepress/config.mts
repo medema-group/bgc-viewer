@@ -34,6 +34,7 @@ export default defineConfig({
           { text: 'Quick Start', link: '/guide/quick-start' },
           { text: 'Developer Setup', link: '/guide/dev-setup' },
           { text: 'Data Sources & Formats', link: '/guide/data-sources' },
+          { text: 'Connecting to an API', link: '/guide/api-connection' },
           { text: 'Searching', link: '/guide/search' }
         ]
       },

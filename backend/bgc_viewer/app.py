@@ -16,7 +16,8 @@ from waitress import serve
 from dotenv import load_dotenv
 
 # Import version from package
-from . import __version__
+from . import API_VERSION, __version__
+from .header_session import SESSION_HEADER, HeaderSessionMiddleware
 from .preprocessing import preprocess_antismash_files
 from .data_loader import load_specific_record
 from .file_utils import match_location
@@ -61,6 +62,11 @@ def clinker_state() -> str:
     if not CLINKER_INSTALLED:
         return 'NOT INSTALLED (pip install "bgc-viewer[clinker]")'
     return "ENABLED"
+
+
+# Whether users may connect the frontend served here to another API. The frontend reads
+# this from /config.json.
+CUSTOM_API_ALLOWED = os.getenv("BGCV_CUSTOM_API", "true").lower() != "false"
 
 # Get the directory where this module is installed
 app_dir = Path(__file__).parent
@@ -119,23 +125,34 @@ if PUBLIC_MODE and os.getenv("HTTPS_ENABLED", "false").lower() == "true":
     app.config["SESSION_COOKIE_SECURE"] = True
 
 Session(app)
+app.wsgi_app = HeaderSessionMiddleware(  # type: ignore[method-assign]
+    app.wsgi_app, app.config["SESSION_COOKIE_NAME"]
+)
 
-# Configure CORS based on mode
-if PUBLIC_MODE:
-    # In public mode, restrict CORS to specific origins
-    allowed_origins = os.getenv("BGCV_ALLOWED_ORIGINS", "*")
-    if allowed_origins == "*":
-        CORS(app, supports_credentials=True)
-    else:
-        origins_list = [origin.strip() for origin in allowed_origins.split(",")]
-        CORS(
-            app,
-            resources={r"/api/*": {"origins": origins_list}},
-            supports_credentials=True,
-        )
-else:
-    # In local mode, allow all origins
-    CORS(app, supports_credentials=True)
+# Pages served from this computer, on any port
+LOCAL_ORIGINS = r"https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
+
+
+def allowed_origins(public_mode: bool, configured: str) -> list[str]:
+    """The origins whose pages may use the API, from BGCV_ALLOWED_ORIGINS.
+
+    In public mode these are all origins, unless some are configured. In local mode the
+    API reads the file system, so pages of other sites are only allowed when configured.
+    """
+    origins = [origin.strip().rstrip("/") for origin in configured.split(",") if origin.strip()]
+    if public_mode:
+        return origins or ["*"]
+    return [LOCAL_ORIGINS, *origins]
+
+
+CORS(
+    app,
+    origins=allowed_origins(PUBLIC_MODE, os.getenv("BGCV_ALLOWED_ORIGINS", "")),
+    supports_credentials=True,
+    expose_headers=[SESSION_HEADER],
+    # Lets browsers remember the answer to a preflight, which the session header asks for
+    max_age=600,
+)
 
 # Define hardcoded paths for PUBLIC mode
 # In PUBLIC mode: Fixed paths (mounted in Docker container)
@@ -313,6 +330,14 @@ def index():
             ),
             404,
         )
+
+
+@app.route("/config.json")
+def frontend_config():
+    """The settings of the frontend, in place of the config.json of its build."""
+    response = jsonify({"apiUrl": "", "allowCustomApi": CUSTOM_API_ALLOWED})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route("/<path:path>")
@@ -846,8 +871,8 @@ def clinker_comparison():
 
 @app.route("/api/version")
 def get_version():
-    """API endpoint to get the application version."""
-    return jsonify({"version": __version__, "name": "BGC Viewer"})
+    """API endpoint to get the version of the backend, and of the API it offers."""
+    return jsonify({"version": __version__, "api_version": API_VERSION, "name": "BGC Viewer"})
 
 ANTISMASH_DB_OUTPUT_URL = "https://antismash-db.secondarymetabolites.org/output"
 ACCESSION_PATTERN = re.compile(r'^[A-Za-z0-9_.-]+$')
@@ -1540,7 +1565,7 @@ def internal_error(error):
 def main():
     """Main entry point for the application."""
 
-    print(f"Starting BGC Viewer version {__version__}")
+    print(f"Starting BGC Viewer version {__version__} (API version {API_VERSION})")
     print(f"Running in {'PUBLIC' if PUBLIC_MODE else 'LOCAL'} mode")
 
     # Validate PUBLIC_MODE configuration
@@ -1603,6 +1628,7 @@ def main():
         print("Session-based database management: ENABLED")
 
     print(f"clinker comparisons: {clinker_state()}")
+    print(f"Connecting to other APIs: {'ALLOWED' if CUSTOM_API_ALLOWED else 'DISABLED'}")
 
     host =os.environ.get("BGCV_HOST", "localhost")
     port = int(os.environ.get("BGCV_PORT", 5005))

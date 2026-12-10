@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "bgc-viewer"
-version = "0.2.0"
+version = "0.3.7"
 description = "A viewer to explore and visualize Biosynthetic Gene Cluster data"
 authors = [
     {name = "Medema Group (see CITATION.cff for full citation)"},

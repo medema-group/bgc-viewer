@@ -70,7 +70,8 @@ cd frontend/
 # Install
 npm install
 
-# Run dev server
+# Run dev server; it uses the API of a backend on port 5005, or on BGCV_PORT when that is set
+# in the environment or the .env file
 npm run dev
 
 # Build
@@ -112,7 +113,8 @@ which you are running the application.
 BGCV_HOST=localhost              # Server host (default: localhost)
 BGCV_PORT=5005                   # Server port (default: 5005)
 BGCV_DEBUG_MODE=False            # Enable dev/debug mode (default: False)
-BGCV_ALLOWED_ORIGINS=https://yourdomain.com # Allowed CORS origins, relevant when running a public instance
+BGCV_ALLOWED_ORIGINS=https://yourdomain.com # Websites whose frontend may use this API (default: localhost, or all in public mode)
+BGCV_CUSTOM_API=true             # Set to 'false' to keep users from connecting the frontend to another API (default: true)
 HTTPS_ENABLED=false              # Set to 'true' in production with HTTPS
 
 # clinker comparisons of selected regions (needs the clinker extra: pip install "bgc-viewer[clinker]")
@@ -141,6 +143,9 @@ SESSION_DIR=/tmp/sessions                   # Session directory for filesystem s
 ```
 
 For more detailed configuration options, see [backend/.env.example](backend/.env.example).
+
+A frontend that is hosted by itself is configured with the `config.json` in its build instead, see
+[Connecting to an API](docs/guide/guide/api-connection.md).
 
 ### clinker comparisons (optional)
 

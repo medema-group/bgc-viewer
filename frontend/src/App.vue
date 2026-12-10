@@ -13,11 +13,22 @@
         >
           Index<span v-if="indexName" class="header-button-detail">{{ indexName }}</span>
         </button>
+        <button
+          v-if="apiConnection.allowCustom"
+          type="button"
+          class="header-button"
+          :title="apiConnection.error || apiConnection.url || 'The default API'"
+          @click="apiDialogOpen = true"
+        >
+          API<span class="header-button-detail">{{ apiName }}</span>
+        </button>
       </div>
       <div class="header-tools">
         <div class="version-info">
-          <span v-if="appVersion">{{ appName }} v{{ appVersion }}</span>
-          <span v-else>Loading version...</span>
+          Viewer v{{ FRONTEND_VERSION }} ·
+          <span v-if="apiConnection.state === 'connected'" :title="`Provided by BGC Viewer backend v${apiConnection.backendVersion}`">API v{{ apiConnection.apiVersion }}</span>
+          <span v-else-if="apiConnection.state === 'connecting'">Connecting...</span>
+          <span v-else :title="apiConnection.error">No API</span>
         </div>
         <nav class="header-links">
           •<a href="https://medema-group.github.io/bgc-viewer/" target="_blank" rel="noopener noreferrer">Docs</a>
@@ -48,6 +59,7 @@
               :active="view === 'card' && item.id === focusedWindowId"
               :viewing="viewingWindows.includes(item.id)"
               :can-choose-index="!isPublicMode"
+              :no-api="apiConnection.error"
               @expand="focusWindow(item.id)"
               @minimize="focusViewer"
               @close="closeSearch(item.id)"
@@ -255,6 +267,12 @@
       />
     </AppDialog>
 
+    <ApiDialog
+      v-if="apiConnection.allowCustom"
+      :open="apiDialogOpen"
+      @close="apiDialogOpen = false"
+    />
+
     <LoadDataDialog
       :open="loadDialogOpen"
       :initial-accessions="urlAccessions"
@@ -274,8 +292,8 @@
 
 <script>
 import { computed, markRaw, onMounted, ref, watch } from 'vue'
-import axios from 'axios'
 import AppDialog from './components/AppDialog.vue'
+import ApiDialog from './components/ApiDialog.vue'
 import ClinkerDialog from './components/ClinkerDialog.vue'
 import IndexCreation from './components/IndexCreation.vue'
 import IndexSelection from './components/IndexSelection.vue'
@@ -284,6 +302,7 @@ import ExternalDataWindow from './components/ExternalDataWindow.vue'
 import MultiRegionViewer from './components/MultiRegionViewer.vue'
 import RegionViewerContainer from './components/RegionViewerContainer.vue'
 import SearchWindow from './components/SearchWindow.vue'
+import { FRONTEND_VERSION, api, apiConnection, apiSettled, apiStorage, browserStorage } from './services/api'
 import { EXTERNAL_SOURCES } from './services/externalSources'
 import { MAX_CLINKER_ITEMS } from './services/clinker'
 import { BGCViewerAPIProvider } from '@/services/dataProviders'
@@ -315,6 +334,7 @@ export default {
   name: 'App',
   components: {
     AppDialog,
+    ApiDialog,
     ClinkerDialog,
     IndexCreation,
     IndexSelection,
@@ -325,12 +345,14 @@ export default {
     SearchWindow
   },
   setup() {
-    // Version information
-    const appVersion = ref('')
-    const appName = ref('BGC Viewer')
-
-    // Mode information
-    const isPublicMode = ref(true) // Default to true for safety
+    // The API in use, and the dialog to choose another one
+    const apiDialogOpen = ref(false)
+    const apiName = computed(() => {
+      if (apiConnection.state === 'unavailable') return 'none'
+      return apiConnection.custom ? apiConnection.url.replace(/^https?:\/\//, '') || 'this server' : 'default'
+    })
+    // Until the API tells its mode, and without one, its file system is not offered
+    const isPublicMode = computed(() => apiConnection.publicMode)
 
     // Accessions in the URL (e.g. ?antismash_db=GCF_000725555.1 or ?mibig=BGC0002204.3)
     // are added to the external data on startup, and selected. They are taken out of the
@@ -358,16 +380,12 @@ export default {
 
     // The backend index is searched in any number of search windows; external files
     // and accessions are listed beside them in a window of their own
-    const apiProvider = markRaw(new BGCViewerAPIProvider())
-    // The search windows are kept in the browser, so a reload brings them back
-    let storage = null
-    try {
-      storage = window.localStorage
-    } catch {
-      // Without storage, the searches last as long as the page
-    }
+    const apiProvider = markRaw(new BGCViewerAPIProvider({ client: api }))
+    // The search windows are kept in the browser, per API, so a reload brings them
+    // back. Without storage, they last as long as the page.
+    const storage = browserStorage()
     // A new query or level drops a window's selected hits, which the viewer then stops showing
-    const workspace = useWorkspace(() => apiProvider, { storage, onSelectionCleared: () => applySelection() })
+    const workspace = useWorkspace(() => apiProvider, { storage: apiStorage(), onSelectionCleared: () => applySelection() })
     const externalRecords = useExternalRecords()
     const loadDialogOpen = ref(false)
     // The keys of the selected external record, or of its selected regions or protoclusters
@@ -490,7 +508,7 @@ export default {
     })
     // The compared items in clinker, in a dialog that keeps its comparison while they stay.
     // Only where the backend has clinker installed and switched on, as its status says.
-    const clinkerEnabled = ref(false)
+    const clinkerEnabled = computed(() => apiConnection.clinkerEnabled)
     const clinkerOpen = ref(false)
     const canClinker = computed(() =>
       multiItems.value.length >= 2 && multiItems.value.length <= MAX_CLINKER_ITEMS)
@@ -566,7 +584,9 @@ export default {
     // Records cannot be compared, so they are only selected alone.
     const selectedEntries = () => {
       const entries = []
-      workspace.searches.value.forEach(({ id, search }) => {
+      // The hits kept from an earlier visit cannot be shown without their API
+      const searches = apiConnection.state === 'unavailable' ? [] : workspace.searches.value
+      searches.forEach(({ id, search }) => {
         const level = search.state.searchedLevel
         search.state.selectedHits.forEach(hit => entries.push({ windowId: id, level, hit }))
       })
@@ -619,6 +639,8 @@ export default {
     // items no longer compared are placed as they come again. Those of the saved external
     // selection are kept until it is back or let go.
     const forgetTrackPlacements = () => {
+      // Those of an API's items are kept until it is back
+      if (apiConnection.state === 'unavailable') return
       const kept = new Set([
         ...multiItems.value.map(item => item.key),
         ...(pendingExternalSelection?.keys ?? [])
@@ -725,7 +747,7 @@ export default {
     const openIndex = async (indexPath) => {
       if (indexPath) {
         try {
-          await axios.post('/api/select-database', { path: indexPath })
+          await api.post('/api/select-database', { path: indexPath })
         } catch (err) {
           console.warn('Failed to set database path:', err.response?.data?.error || err.message)
         }
@@ -786,43 +808,30 @@ export default {
       console.error('Viewer error:', error)
     }
 
-    const fetchVersion = async () => {
-      try {
-        const response = await axios.get('/api/version')
-        appVersion.value = response.data.version
-        appName.value = response.data.name
-      } catch (error) {
-        console.warn('Failed to fetch version:', error)
-      }
-    }
-
-    const fetchStatus = async () => {
-      try {
-        const response = await axios.get('/api/status')
-        isPublicMode.value = response.data.public_mode
-        clinkerEnabled.value = response.data.clinker_enabled === true
-        console.log('Running in', isPublicMode.value ? 'PUBLIC' : 'LOCAL', 'mode')
-      } catch (error) {
-        console.warn('Failed to fetch status:', error)
-        // Default to public mode for safety if fetch fails
-        isPublicMode.value = true
-      }
-    }
-
     // Before an index opens, its search window says how to open one
     if (workspace.searches.value.length === 0) workspace.addSearch()
 
     onMounted(async () => {
-      fetchVersion()
-      await fetchStatus()
+      await apiSettled()
+      if (apiConnection.state === 'unavailable') {
+        console.warn('No API:', apiConnection.error)
+        // Standing alone, the viewer shows files loaded in the browser. An API that the
+        // user chose is missed instead, and its search windows tell why.
+        if (!apiConnection.custom && windowFocused.value) focusWindow(EXTERNAL_WINDOW)
+        // Without its hits, which may be shown beside restored external records
+        if (hasView.value) applySelection()
+        return
+      }
       // Public mode serves one fixed index; in local mode the index dialog opens
       // the last used index and reports it through handleIndexChanged
       if (isPublicMode.value) await openIndex('')
     })
 
     return {
-      appVersion,
-      appName,
+      FRONTEND_VERSION,
+      apiConnection,
+      apiName,
+      apiDialogOpen,
       isPublicMode,
       urlAccessions,
       indexDialogOpen,

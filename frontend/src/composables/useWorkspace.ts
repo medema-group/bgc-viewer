@@ -111,7 +111,7 @@ export function parseSavedWorkspace(value: unknown): SavedWorkspace | null {
 
 export interface WorkspaceOptions {
   /** Where the search windows are saved and restored from; not saved without one. */
-  storage?: Storage | null
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
   /** Called when a search window drops its selected hits by itself, as a new query runs. */
   onSelectionCleared?: (id: string) => void
 }
