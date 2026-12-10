@@ -1,7 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 
-import { VIEWER, WORKSPACE_STORAGE_KEY, useWorkspace, type WorkspaceOptions } from '@/composables/useWorkspace'
+import { MULTI_VIEWER, RECORD_VIEWER, VIEWER, WORKSPACE_STORAGE_KEY, enlargedViewer, useWorkspace, type WorkspaceOptions } from '@/composables/useWorkspace'
 import type { SearchHit } from '@/composables/useAdvancedSearch'
 import type { BGCViewerAPIProvider } from '@/services/dataProviders/BGCViewerAPIProvider'
 import type { SearchSchema } from '@/services/dataProviders/types'
@@ -322,5 +322,25 @@ describe('useWorkspace', () => {
         expect(workspace.searches.value).toEqual([])
       }
     })
+  })
+})
+
+describe('enlargedViewer', () => {
+  const both = { multi: true, record: true }
+
+  it('enlarges the viewer the focus names', () => {
+    expect(enlargedViewer(MULTI_VIEWER, both)).toBe('multi')
+    expect(enlargedViewer(RECORD_VIEWER, both)).toBe('record')
+  })
+
+  it('enlarges the compared items first for the viewers in general', () => {
+    expect(enlargedViewer(VIEWER, both)).toBe('multi')
+    expect(enlargedViewer(VIEWER, { multi: false, record: true })).toBe('record')
+  })
+
+  it('enlarges the other viewer while the one named shows nothing', () => {
+    expect(enlargedViewer(RECORD_VIEWER, { multi: true, record: false })).toBe('multi')
+    expect(enlargedViewer(MULTI_VIEWER, { multi: false, record: true })).toBe('record')
+    expect(enlargedViewer(RECORD_VIEWER, { multi: false, record: false })).toBe('empty')
   })
 })

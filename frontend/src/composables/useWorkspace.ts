@@ -1,6 +1,7 @@
 // The windows of the main view: any number of search windows, the external data
-// window, and the one viewer. One of them has the focus and is shown at normal
-// size; the others are compact, so they all fit on the screen together.
+// window, and two viewers: of the compared items, and of one record. One of them has
+// the focus and is shown at normal size; the others are compact, so they all fit on
+// the screen together.
 //
 // Given a storage, the search windows are saved in it as they change and come back
 // from it on the next visit: their labels, builder rows, the searches they ran, which
@@ -17,8 +18,30 @@ import { parseMultiViewPlacements, type MultiViewPlacements } from '@/services/m
 
 /** Id of the external data window. */
 export const EXTERNAL_WINDOW = 'external'
-/** Id of the viewer, which can have the focus like a window. */
+/**
+ * Id of the viewers, which can have the focus like a window: whichever of them shows
+ * something, the compared items first.
+ */
 export const VIEWER = 'viewer'
+/** Id of the viewer of the compared items, which can have the focus like a window. */
+export const MULTI_VIEWER = 'viewer-multi'
+/** Id of the viewer of one record, which can have the focus like a window. */
+export const RECORD_VIEWER = 'viewer-record'
+
+/** Which viewer is enlarged: that of the compared items, of a record, or none shows anything. */
+export type EnlargedViewer = 'multi' | 'record' | 'empty'
+
+/**
+ * The viewer a focus that is not a window's enlarges: the one it names, when that shows
+ * something, or else one that does, the compared items first, as for VIEWER. So the focus
+ * can stay on a viewer that the selection empties, and goes back to it when it fills again.
+ */
+export function enlargedViewer(focus: string, shown: { multi: boolean; record: boolean }): EnlargedViewer {
+  if (focus === RECORD_VIEWER && shown.record) return 'record'
+  if (shown.multi) return 'multi'
+  if (shown.record) return 'record'
+  return 'empty'
+}
 
 export interface SearchWindowState {
   id: string

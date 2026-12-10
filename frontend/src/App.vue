@@ -33,7 +33,7 @@
     <main class="main-content">
       <div
         class="workspace"
-        :class="{ 'has-focus': !viewerFocused }"
+        :class="{ 'has-focus': windowFocused }"
         :style="workspaceStyle"
         aria-label="Windows"
       >
@@ -82,53 +82,53 @@
         </button>
       </div>
 
-      <section
-        class="viewer-window"
-        :class="{ compact: !viewerFocused, empty: !hasView }"
-        aria-label="Record viewer"
-      >
-        <header class="viewer-header" @click="!viewerFocused && hasView && focusViewer()">
-          <h2>Viewer</h2>
-          <span v-if="hasMulti" class="viewer-subject">
-            <strong>{{ multiCountText }}</strong>
-            <span class="viewer-file"> · from {{ multiRecordCount }} {{ multiRecordCount === 1 ? 'record' : 'records' }}</span>
-          </span>
-          <span v-else-if="hasRecord" class="viewer-subject">
-            <strong>{{ currentRecordData.recordId }}</strong>
-            <span v-if="viewedRegionLabel"> · {{ viewedRegionLabel }}</span>
-            <span class="viewer-file"> · {{ currentRecordData.filename }}</span>
-          </span>
-          <span v-else class="viewer-subject muted">Select a search result or an external record to view it here</span>
-          <button
-            v-if="hasView && !viewerFocused"
-            type="button"
-            class="viewer-toggle"
-            title="Enlarge the viewer"
-            aria-label="Enlarge the viewer"
-            @click.stop="focusViewer"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3" /></svg>
-          </button>
-          <button
-            v-else-if="viewerFocused && windows.length"
-            type="button"
-            class="viewer-toggle"
-            title="Make the viewer compact"
-            aria-label="Make the viewer compact"
-            @click.stop="focusWindow(lastWindowId)"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3v3H3M10 3v3h3M6 13v-3H3M10 13v-3h3" /></svg>
-          </button>
-        </header>
-        <!-- The multi viewer compares several selected items; the record viewer shows one
-             record: a single selection, or the compared item whose label was clicked -->
-        <div v-if="hasView" class="viewer-body" :class="{ split: hasMulti && hasRecord }">
-          <section v-if="hasMulti" class="viewer-pane multi-pane" aria-label="Compared items">
+      <!-- The viewers: the compared items, and one record, each a window of its own. The
+           enlarged one takes the room the windows leave; the other one is a strip below it.
+           While a window is enlarged, both are compact strips. Beside a record, the compact
+           compared items only show the record's item, to leave the record the room. -->
+      <div class="viewers" :class="{ compact: windowFocused }">
+        <section
+          v-if="hasMulti"
+          class="viewer-window multi-window"
+          :class="{ compact: enlarged !== 'multi', mini: multiMini }"
+          aria-label="Compared items"
+        >
+          <header class="viewer-header" @click="enlarged !== 'multi' && focusViewer(MULTI_VIEWER)">
+            <h2>Compared</h2>
+            <span class="viewer-subject">
+              <strong>{{ multiCountText }}</strong>
+              <span class="viewer-file"> · from {{ multiRecordCount }} {{ multiRecordCount === 1 ? 'record' : 'records' }}</span>
+            </span>
+            <button
+              v-if="enlarged !== 'multi'"
+              type="button"
+              class="viewer-toggle"
+              title="Enlarge the compared items"
+              aria-label="Enlarge the compared items"
+              @click.stop="focusViewer(MULTI_VIEWER)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3" /></svg>
+            </button>
+            <button
+              v-else-if="windows.length"
+              type="button"
+              class="viewer-toggle"
+              title="Make the compared items compact"
+              aria-label="Make the compared items compact"
+              @click.stop="focusWindow(lastWindowId)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3v3H3M10 3v3h3M6 13v-3H3M10 13v-3h3" /></svg>
+            </button>
+          </header>
+          <!-- The scrollbar always shows, so the viewer's width does not change with the
+               number of tracks, which would redraw it -->
+          <div class="viewer-body multi-body">
             <MultiRegionViewer
               :items="multiItems"
               :item-kind="multiKind"
               :inspected-key="inspectedKey"
               :placements="trackPlacements"
+              :solo-key="multiMini ? inspectedKey : null"
               @update:placements="trackPlacements = $event"
               @inspect="inspectItem"
               @error="handleViewerError"
@@ -146,18 +146,56 @@
                 </button>
               </template>
             </MultiRegionViewer>
-          </section>
-          <section v-if="hasRecord" class="viewer-pane record-pane" aria-label="Record">
-            <div v-if="hasMulti" class="pane-bar">
-              <span class="pane-title">
-                <strong>{{ currentRecordData.recordId }}</strong>
-                <span v-if="viewedRegionLabel"> · {{ viewedRegionLabel }}</span>
-                <span class="viewer-file"> · {{ currentRecordData.filename }}</span>
-              </span>
-              <button type="button" class="pane-close" title="Close this record" aria-label="Close this record" @click="clearRecord">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
-              </button>
-            </div>
+          </div>
+        </section>
+
+        <!-- One record: a single selection, or the compared item whose label was clicked -->
+        <section
+          v-if="hasRecord"
+          class="viewer-window record-window"
+          :class="{ compact: enlarged !== 'record' }"
+          aria-label="Record"
+        >
+          <header class="viewer-header" @click="enlarged !== 'record' && focusViewer(RECORD_VIEWER)">
+            <h2>Record</h2>
+            <span class="viewer-subject">
+              <strong>{{ currentRecordData.recordId }}</strong>
+              <span v-if="viewedRegionLabel"> · {{ viewedRegionLabel }}</span>
+              <span class="viewer-file"> · {{ currentRecordData.filename }}</span>
+            </span>
+            <button
+              v-if="enlarged !== 'record'"
+              type="button"
+              class="viewer-toggle"
+              title="Enlarge the record"
+              aria-label="Enlarge the record"
+              @click.stop="focusViewer(RECORD_VIEWER)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3" /></svg>
+            </button>
+            <button
+              v-else-if="windows.length"
+              type="button"
+              class="viewer-toggle"
+              title="Make the record compact"
+              aria-label="Make the record compact"
+              @click.stop="focusWindow(lastWindowId)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3v3H3M10 3v3h3M6 13v-3H3M10 13v-3h3" /></svg>
+            </button>
+            <!-- Beside compared items, the record is one they lead to, and can be closed -->
+            <button
+              v-if="hasMulti"
+              type="button"
+              class="viewer-toggle viewer-close"
+              title="Close this record"
+              aria-label="Close this record"
+              @click.stop="clearRecord"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+            </button>
+          </header>
+          <div class="viewer-body record-body">
             <RegionViewerContainer
               :key="viewerKey"
               :data-provider="viewerProvider"
@@ -165,18 +203,30 @@
               :record-data="currentRecordData"
               :initial-region-id="initialRegionId"
               :initial-protocluster-number="initialProtoclusterNumber"
-              :show-record-info="viewerFocused && !hasMulti"
+              :show-record-info="enlarged === 'record' && !hasMulti"
               @region-changed="handleRegionChanged"
               @annotation-clicked="handleAnnotationClicked"
               @error="handleViewerError"
             />
-          </section>
-        </div>
-        <p v-else-if="viewerFocused" class="placeholder">
-          Pick a result in one of the windows above to view it here, or tick several regions
-          or protoclusters, in any of the windows, to compare their genes.
-        </p>
-      </section>
+          </div>
+        </section>
+
+        <section
+          v-if="!hasView"
+          class="viewer-window empty"
+          :class="{ compact: windowFocused }"
+          aria-label="Viewer"
+        >
+          <header class="viewer-header">
+            <h2>Viewer</h2>
+            <span class="viewer-subject muted">Select a search result or an external record to view it here</span>
+          </header>
+          <p v-if="!windowFocused" class="placeholder">
+            Pick a result in one of the windows above to view it here, or tick several regions
+            or protoclusters, in any of the windows, to compare their genes.
+          </p>
+        </section>
+      </div>
     </main>
 
     <AppDialog
@@ -251,7 +301,7 @@ import {
   protoclusterNumberOf,
   useExternalRecords
 } from '@/composables/useExternalRecords'
-import { EXTERNAL_WINDOW, VIEWER, useWorkspace } from '@/composables/useWorkspace'
+import { EXTERNAL_WINDOW, MULTI_VIEWER, RECORD_VIEWER, VIEWER, enlargedViewer, useWorkspace } from '@/composables/useWorkspace'
 
 // The viewer is remounted per provider, so a record never loads through the previous one.
 const providerKeys = new WeakMap()
@@ -362,11 +412,11 @@ export default {
       { id: EXTERNAL_WINDOW, search: null }
     ])
 
-    // One window, or the viewer, is shown at normal size
+    // One window, or one of the viewers, is shown at normal size
     const focusedWindowId = computed(() =>
       windows.value.some(window => window.id === workspace.focus.value) ? workspace.focus.value : null
     )
-    const viewerFocused = computed(() => focusedWindowId.value === null)
+    const windowFocused = computed(() => focusedWindowId.value !== null)
     // The window that was last at normal size, which the viewer gives way to again
     const lastWindowId = ref(null)
     watch(focusedWindowId, id => { if (id) lastWindowId.value = id }, { immediate: true })
@@ -374,14 +424,22 @@ export default {
     const focusWindow = (id) => {
       workspace.focus.value = windows.value.some(window => window.id === id) ? id : windows.value[0]?.id ?? VIEWER
     }
-    const focusViewer = () => { workspace.focus.value = VIEWER }
+    // The viewer that was last enlarged, which a window gives way to again
+    const lastViewer = ref(VIEWER)
+    watch(() => workspace.focus.value, focus => {
+      if (focus === MULTI_VIEWER || focus === RECORD_VIEWER) lastViewer.value = focus
+    }, { immediate: true })
+    // Enlarges a viewer: the one asked, or the one last enlarged
+    const focusViewer = (viewer) => {
+      workspace.focus.value = viewer === MULTI_VIEWER || viewer === RECORD_VIEWER ? viewer : lastViewer.value
+    }
     // How a window is shown: as a card, and the focused one also at normal size
     const viewsOf = (item) => (item.id === focusedWindowId.value ? ['normal', 'card'] : ['card'])
 
     // The focused window fills the first column; the cards stack beside it, each
     // row as tall as its card, and the last row takes what is left
     const workspaceStyle = computed(() => {
-      if (viewerFocused.value) return {}
+      if (!windowFocused.value) return {}
       // A card for every window, and the new search button
       return { gridTemplateRows: `repeat(${windows.value.length + 1}, auto) minmax(0, 1fr)` }
     })
@@ -407,6 +465,14 @@ export default {
     const inspectedKey = ref(null)
     const hasMulti = computed(() => multiItems.value.length > 0)
     const hasView = computed(() => hasRecord.value || hasMulti.value)
+    // The enlarged viewer, when no window is
+    const enlarged = computed(() => windowFocused.value
+      ? null
+      : enlargedViewer(workspace.focus.value, { multi: hasMulti.value, record: hasRecord.value }))
+    // The compared items, compact beside the record of one of them, only show that one
+    const multiMini = computed(() =>
+      hasMulti.value && hasRecord.value && enlarged.value !== 'multi'
+      && multiItems.value.some(item => item.key === inspectedKey.value))
     const multiRecordCount = computed(() =>
       new Set(multiItems.value.map(item => `${providerKey(item.provider)}:${item.entryId}`)).size)
     const plural = (count, word) => `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`
@@ -486,12 +552,12 @@ export default {
       if (!items.some(item => item.key === inspectedKey.value)) clearRecord()
     }
 
-    // A compared item whose label was clicked, shown in its record below the multi viewer,
-    // which needs the room of the normal viewer beside the compared items
+    // A compared item whose label was clicked, shown in its record, enlarged below the
+    // compared items, which stay in view as a strip to inspect others from
     const inspectItem = (item) => {
       setRecord(item.provider, item, item.regionId, item.protoclusterNumber)
       inspectedKey.value = item.key
-      focusViewer()
+      focusViewer(RECORD_VIEWER)
     }
 
     // The selection is what is selected in all windows together. A plain click selects one
@@ -711,9 +777,9 @@ export default {
       viewedRegionId.value = regionId || ''
     }
 
-    // The details of a clicked annotation need the room of the normal viewer
+    // The details of a clicked annotation need the room of the enlarged record viewer
     const handleAnnotationClicked = () => {
-      focusViewer()
+      focusViewer(RECORD_VIEWER)
     }
 
     const handleViewerError = (error) => {
@@ -771,7 +837,11 @@ export default {
       trackPlacements: workspace.trackPlacements,
       windows,
       focusedWindowId,
-      viewerFocused,
+      windowFocused,
+      enlarged,
+      multiMini,
+      MULTI_VIEWER,
+      RECORD_VIEWER,
       lastWindowId,
       workspaceStyle,
       viewingWindows,
@@ -1035,11 +1105,25 @@ html,
   outline-offset: 1px;
 }
 
-/* The viewer: as large as the screen allows when focused; otherwise a strip below the windows */
-.viewer-window {
+/* The viewers, below the windows. The enlarged one takes the room the windows leave, the
+   other one is a strip below it. While a window is enlarged, both are strips below it. */
+.viewers {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.viewers.compact {
+  flex: 0 0 auto;
+}
+
+.viewer-window {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
   min-height: 420px;
   border: 1px solid #dce3e8;
   border-radius: 8px;
@@ -1047,12 +1131,47 @@ html,
   overflow: hidden;
 }
 
+/* Beside the enlarged viewer, a strip as tall as its content, up to a height that leaves
+   the enlarged one the room for its details */
 .viewer-window.compact {
-  flex: 0 0 clamp(240px, 38vh, 460px);
+  flex: 0 1 auto;
   min-height: 0;
+  max-height: clamp(200px, 30vh, 380px);
 }
 
-.viewer-window.compact.empty {
+.viewer-window.compact > .viewer-body {
+  flex-basis: auto;
+}
+
+/* Below an enlarged window, as tall as the viewer strip was */
+.viewers.compact > .viewer-window.compact:not(.mini) {
+  flex: 0 0 clamp(240px, 38vh, 460px);
+  max-height: none;
+}
+
+.viewers.compact > .viewer-window.compact:not(.mini) > .viewer-body {
+  flex-basis: 0;
+}
+
+/* Below the compared items' track, the record is lower, to leave the window its room */
+.viewers.compact > .mini ~ .viewer-window.compact {
+  flex-basis: clamp(200px, 30vh, 380px);
+}
+
+/* The compared items beside the record of one of them: its track alone, as tall as it is */
+.viewer-window.mini {
+  flex: 0 0 auto;
+  max-height: none;
+}
+
+.viewer-window.mini > .viewer-body {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  overflow-y: hidden;
+}
+
+.viewer-window.compact.empty,
+.viewers.compact > .viewer-window.compact.empty {
   flex-basis: auto;
 }
 
@@ -1071,6 +1190,7 @@ html,
   border-bottom: 0;
 }
 
+/* A compact viewer is enlarged by a click on its header */
 .viewer-window.compact:not(.empty) .viewer-header {
   cursor: pointer;
 }
@@ -1138,92 +1258,31 @@ html,
   outline-offset: 1px;
 }
 
-/* The panes share the body: alone, a pane takes all of it; together, the multi
-   viewer takes the height of its tracks up to about half, the record the rest */
-.viewer-body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 0;
-  padding: 12px 15px;
+.viewer-close {
+  margin-left: 0;
 }
 
-.viewer-pane {
+/* A viewer's content takes what its header leaves, and scrolls */
+.viewer-body {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
   min-height: 0;
+  padding: 12px 15px;
   overflow-y: auto;
 }
 
 /* The scrollbar always shows, so the multi viewer's width does not change with the
    number of tracks, which would redraw it */
-.multi-pane {
+.multi-body {
   overflow-y: scroll;
 }
 
-.viewer-body.split .multi-pane {
-  flex: 0 1 auto;
-  max-height: 50%;
-}
-
-/* The record viewer takes what the bar above it leaves */
-.record-pane > .region-viewer-container {
+/* The record viewer grows with the details below its tracks; its body scrolls */
+.record-body > .region-viewer-container {
   flex: 1 1 0;
   height: auto;
   min-height: 0;
-}
-
-.pane-bar {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-  font-size: 13px;
-}
-
-.pane-title {
-  min-width: 0;
-  overflow: hidden;
-  color: #30434f;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pane-close {
-  display: inline-flex;
-  flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  align-items: center;
-  justify-content: center;
-  margin-left: auto;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: #52616d;
-  cursor: pointer;
-}
-
-.pane-close svg {
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-width: 1.8;
-}
-
-.pane-close:hover {
-  border-color: #dce3e8;
-  background: #edf2f5;
-}
-
-.pane-close:focus-visible {
-  outline: 2px solid #1976d2;
-  outline-offset: 1px;
 }
 
 .clinker-button {
@@ -1273,23 +1332,23 @@ html,
 }
 
 .main-content::-webkit-scrollbar,
-.viewer-pane::-webkit-scrollbar {
+.viewer-body::-webkit-scrollbar {
   width: 10px;
 }
 
 .main-content::-webkit-scrollbar-track,
-.viewer-pane::-webkit-scrollbar-track {
+.viewer-body::-webkit-scrollbar-track {
   background: #f1f1f1;
 }
 
 .main-content::-webkit-scrollbar-thumb,
-.viewer-pane::-webkit-scrollbar-thumb {
+.viewer-body::-webkit-scrollbar-thumb {
   background: #888;
   border-radius: 5px;
 }
 
 .main-content::-webkit-scrollbar-thumb:hover,
-.viewer-pane::-webkit-scrollbar-thumb:hover {
+.viewer-body::-webkit-scrollbar-thumb:hover {
   background: #555;
 }
 </style>

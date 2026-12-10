@@ -1,6 +1,6 @@
 <template>
   <div class="multi-region-viewer">
-    <div class="multi-bar">
+    <div v-if="!soloItem" class="multi-bar">
       <p class="multi-summary">
         {{ withDomains ? 'Genes and Pfam domains' : 'Genes' }} of {{ items.length }} {{ unit }}, each from its start;
         click a label to show it in its record, drag it to reorder; Ctrl/⌘-drag a track to shift it,
@@ -20,7 +20,7 @@
 
     <div ref="viewerContainer" class="viewer-container"></div>
 
-    <div v-if="failures.length" class="error" role="alert">
+    <div v-if="failures.length && !soloItem" class="error" role="alert">
       <p>Could not load the features of {{ failures.length }} {{ failures.length === 1 ? 'item' : 'items' }}:</p>
       <ul>
         <li v-for="failure in failures" :key="failure.label">{{ failure.label }}: {{ failure.error }}</li>
@@ -40,6 +40,8 @@
 // Clicking a track's label asks for its item to be inspected in the record viewer.
 // Tracks can be shifted with Ctrl/Cmd-drag and reversed from their menu, to line items up
 // by hand; their placements are the caller's, by item key, so it can keep them.
+// Given a solo key, only that item's track is drawn, without the bar above it, at the
+// scale of all items, to keep the viewer small beside the item's record.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { TrackViewer } from '@/TrackViewer'
 import type { TrackLabelMode } from '@/TrackViewer'
@@ -73,11 +75,14 @@ const props = withDefaults(defineProps<{
   inspectedKey?: string | null
   /** How the tracks are shifted and reversed, by item key. */
   placements?: MultiViewPlacements
+  /** The key of the only item to draw, without the bar; all are drawn without one. */
+  soloKey?: string | null
 }>(), {
   dataProvider: null,
   itemKind: 'item',
   inspectedKey: null,
-  placements: () => ({})
+  placements: () => ({}),
+  soloKey: null
 })
 
 const emit = defineEmits<{
@@ -127,6 +132,10 @@ let viewerLength = 0
 let trackOrder: string[] = []
 let trackLabelModes: Record<string, TrackLabelMode> = {}
 let loadRequest = 0
+
+/** The only item drawn, when the solo key is one of the items. */
+const soloItem = computed(() => props.items.find(item => item.key === props.soloKey) ?? null)
+const drawnItems = () => (soloItem.value ? [soloItem.value] : props.items)
 
 const unit = computed(() => `${props.itemKind}${props.items.length === 1 ? '' : 's'}`)
 
@@ -200,10 +209,12 @@ function render() {
   } else {
     fitDomain()
   }
-  viewer.setData(buildMultiViewData(props.items, featuresOf, { mode: mode.value, pfamColors }))
+  viewer.setData(buildMultiViewData(drawnItems(), featuresOf, { mode: mode.value, pfamColors }))
 }
 
 watch(() => props.inspectedKey, key => viewer?.setSelectedTrack(key))
+
+watch(soloItem, () => render())
 
 // Placements changed in the viewer come back the same; others, as restored or forgotten
 // with the selection, are applied. The domain grows with tracks shifted beyond it.
