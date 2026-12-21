@@ -89,6 +89,27 @@ Types:
 - `test`: Adding or updating tests
 - `chore`: Maintenance tasks
 
+### Versions and Releases
+
+The backend and the frontend are versioned and released separately:
+
+| | Version in | Released by tag | Publishes |
+|---|---|---|---|
+| Backend | `backend/pyproject.toml` | `backend-v1.2.3` | PyPI package, with the frontend of the same commit in it |
+| Frontend | `frontend/package.json` | `frontend-v1.2.3` | NPM package, and the stand-alone viewer as a zip file |
+
+To release, raise the version in the file (with `uv lock` or `npm version --no-git-tag-version`,
+so the lock file follows), merge, and push the tag. The release fails when the tag does not
+match the version in the file. As the PyPI package contains the frontend, raise the frontend's
+version too when it changed since its last release.
+
+Any frontend can connect to the API of any backend, so the REST API has a version of its own,
+`API_VERSION` in `backend/bgc_viewer/__init__.py`:
+
+- Something was added: raise the minor version. If the frontend needs it, raise
+  `REQUIRED_API_VERSION` in `frontend/src/services/api.ts` to the same version.
+- Existing frontends would break: raise the major version, with minor back to 0, in both.
+
 ## Submitting Changes
 
 1. Create a new branch for your feature/fix:

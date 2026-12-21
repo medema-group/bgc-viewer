@@ -24,15 +24,19 @@ Using `uv` (recommended):
 
 ```bash
 cd backend
-uv pip install -e ".[dev]"
+uv pip install -e ".[dev,clinker]"
 ```
 
 Or using `pip`:
 
 ```bash
 cd backend
-pip install -e ".[dev]"
+pip install -e ".[dev,clinker]"
 ```
+
+The `clinker` extra is optional: it adds the clinker comparison of selected regions, and
+its tests are skipped without it. `BGCV_CLINKER=false` switches the comparison off when it
+is installed.
 
 ### Run Backend Server
 
@@ -41,7 +45,7 @@ cd backend
 uv run python -m bgc_viewer.app
 ```
 
-The API will be available at http://localhost:5000
+The API will be available at http://localhost:5005
 
 ## Frontend Development Setup
 
@@ -77,7 +81,8 @@ cd frontend
 npm run dev
 ```
 
-The application will be available at http://localhost:5173
+The application will be available at http://localhost:5173. The development server passes
+requests to `/api` on to the backend.
 
 ## Build for Production
 
@@ -137,8 +142,11 @@ If the default ports are in use, you can change them:
 
 **Backend (port 8000):**
 ```bash
-FLASK_RUN_PORT=8000 python -m bgc_viewer.app
+BGCV_PORT=8000 python -m bgc_viewer.app
 ```
+
+The frontend's development server has to know that port too: run it with the same `BGCV_PORT`,
+or set `BGCV_PORT` in a `.env` file in `backend/` or the root of the repository, which both read.
 
 **Frontend (port 3000):**
 ```bash

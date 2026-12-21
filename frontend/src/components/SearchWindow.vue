@@ -32,7 +32,10 @@
     <SearchPanel
       :search="search"
       :can-choose-index="canChooseIndex"
+      :no-api="noApi"
+      :can-choose-api="canChooseApi"
       @open-index="emit('open-index')"
+      @open-api="emit('open-api')"
     />
 
     <section v-if="state.schema || state.response" class="results-section" aria-label="Search results">
@@ -77,11 +80,17 @@ const props = withDefaults(defineProps<{
   active?: boolean
   /** Whether the index can be chosen here, which public mode does not allow. */
   canChooseIndex?: boolean
+  /** Why there is no API to search, if there is none. */
+  noApi?: string
+  /** Whether another API can be chosen here. */
+  canChooseApi?: boolean
 }>(), {
   compact: false,
   viewing: false,
   active: false,
-  canChooseIndex: false
+  canChooseIndex: false,
+  noApi: '',
+  canChooseApi: false
 })
 
 const emit = defineEmits<{
@@ -92,6 +101,7 @@ const emit = defineEmits<{
   (event: 'update:label', label: string): void
   (event: 'select-hits', hits: SearchHit[], options: SelectOptions): void
   (event: 'open-index'): void
+  (event: 'open-api'): void
 }>()
 
 const state = props.search.state
@@ -103,6 +113,7 @@ const describe = (rows: FilterRow[]) => {
 
 // What the shown results were searched for; before a search, what the builder asks
 const compactSummary = computed(() => {
+  if (props.noApi) return 'No API to search'
   if (state.searchedRows) return describe(state.searchedRows) || 'Everything'
   if (!state.schema && !state.schemaLoading) return state.schemaError ? state.schemaError.message : 'No index is open'
   return describe(state.rows) || 'No conditions yet'

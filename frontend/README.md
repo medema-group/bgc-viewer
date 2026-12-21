@@ -94,7 +94,7 @@ Connect to a BGC Viewer backend API:
 import { BGCViewerAPIProvider } from '@medemagroup/bgc-viewer-components';
 
 const provider = new BGCViewerAPIProvider({
-  baseURL: 'http://localhost:5000'
+  baseURL: 'http://localhost:5005'
 });
 ```
 

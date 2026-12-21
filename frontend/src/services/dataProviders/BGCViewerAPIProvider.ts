@@ -27,6 +27,8 @@ import { fetchPfamColorMap } from './colorMapUtils'
 
 export interface BGCViewerAPIProviderOptions {
   baseURL?: string
+  /** The client to make requests with, instead of a plain one for the baseURL. */
+  client?: AxiosInstance
 }
 
 /**
@@ -38,8 +40,7 @@ export class BGCViewerAPIProvider extends DataProvider implements FeatureRangePr
 
   constructor(options: BGCViewerAPIProviderOptions = {}) {
     super()
-    const baseURL = options.baseURL || ''
-    this.axiosInstance = axios.create({ baseURL })
+    this.axiosInstance = options.client ?? axios.create({ baseURL: options.baseURL || '' })
   }
 
   /**

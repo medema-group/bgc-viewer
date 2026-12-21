@@ -56,7 +56,7 @@
 
 <script>
 import { ref, computed, onUnmounted } from 'vue'
-import axios from 'axios'
+import { api } from '@/services/api'
 import LoadingSpinner from './LoadingSpinner.vue'
 
 export default {
@@ -123,7 +123,7 @@ export default {
           requestData.index_path = props.indexPath
         }
         
-        await axios.post('/api/preprocess-folder', requestData)
+        await api.post('/api/preprocess-folder', requestData)
         
         // Emit that preprocessing has started
         emit('preprocessing-started')
@@ -142,7 +142,7 @@ export default {
       
       statusInterval = setInterval(async () => {
         try {
-          const response = await axios.get('/api/preprocessing-status')
+          const response = await api.get('/api/preprocessing-status')
           progress.value = response.data
           
           // Stop polling when preprocessing is complete or errored

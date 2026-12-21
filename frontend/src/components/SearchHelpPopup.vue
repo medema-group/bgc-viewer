@@ -94,7 +94,7 @@
               <code>"a b"*</code> for phrase prefix. A trailing <code>*</code> on
               an unquoted term is inert.
             </p>
-            <a :href="schema.query_syntax_url" target="_blank" rel="noopener noreferrer">
+            <a v-if="syntaxUrl" :href="syntaxUrl" target="_blank" rel="noopener noreferrer">
               Open the Tantivy query grammar
             </a>
           </section>
@@ -125,6 +125,12 @@ const fieldGroups = computed(() => {
     groups.set(field.group, [...(groups.get(field.group) ?? []), field])
   }
   return [...groups]
+})
+
+// The API may be one that the user chose, so only a link to a page is taken from it
+const syntaxUrl = computed(() => {
+  const url = props.schema?.query_syntax_url ?? ''
+  return /^https?:\/\//i.test(url) ? url : ''
 })
 
 defineEmits<{

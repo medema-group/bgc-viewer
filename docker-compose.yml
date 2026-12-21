@@ -34,6 +34,7 @@ services:
       BGCV_PORT: "5000"
       BGCV_INDEX_FILENAME: ${BGCV_INDEX_FILENAME:-attributes.db}
       BGCV_ALLOWED_ORIGINS: ${BGCV_ALLOWED_ORIGINS:-*}
+      BGCV_CUSTOM_API: ${BGCV_CUSTOM_API:-true}
       PYTHONUNBUFFERED: "1"
       # Optional: Enable HTTPS-only cookies if behind HTTPS proxy
       # HTTPS_ENABLED: "true"

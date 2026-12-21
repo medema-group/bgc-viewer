@@ -59,7 +59,7 @@ jobs:
     - name: Install dependencies
       working-directory: backend
       run: |
-        uv pip install --system -e ".[dev]"
+        uv pip install --system -e ".[dev,clinker]"
         uv pip install --system maturin
 
     - name: Build Rust extension

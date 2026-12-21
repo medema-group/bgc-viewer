@@ -4,12 +4,16 @@
       <div v-if="!state.schema" class="index-note">
         <p v-if="state.schemaLoading">Loading fields...</p>
         <template v-else>
-          <p v-if="state.schemaError" class="error" role="alert">
+          <p v-if="noApi" class="error">No API to search: {{ noApi }}</p>
+          <p v-else-if="state.schemaError" class="error" role="alert">
             <strong>{{ state.schemaError.code }}</strong>: {{ state.schemaError.message }}
           </p>
           <p v-else>No index is open.</p>
           <button v-if="canChooseIndex" type="button" class="secondary-button" @click="emit('open-index')">
             Choose an index
+          </button>
+          <button v-if="noApi && canChooseApi" type="button" class="secondary-button" @click="emit('open-api')">
+            Choose an API
           </button>
         </template>
       </div>
@@ -122,12 +126,19 @@ const props = withDefaults(defineProps<{
   search: AdvancedSearch
   /** Whether the index can be chosen here, which public mode does not allow. */
   canChooseIndex?: boolean
+  /** Why there is no API to search, if there is none. */
+  noApi?: string
+  /** Whether another API can be chosen here. */
+  canChooseApi?: boolean
 }>(), {
-  canChooseIndex: false
+  canChooseIndex: false,
+  noApi: '',
+  canChooseApi: false
 })
 
 const emit = defineEmits<{
   (event: 'open-index'): void
+  (event: 'open-api'): void
 }>()
 
 const state = props.search.state

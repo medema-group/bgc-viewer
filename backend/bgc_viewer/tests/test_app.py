@@ -269,3 +269,28 @@ def test_features_in_ranges_needs_a_database(client):
     status, data = post_ranges(client, {"ranges": [{"entry_id": "a:b", "start": 0, "end": 1}]})
     assert status == 400
     assert "No database selected" in data["error"]
+
+
+@pytest.mark.parametrize("installed, switched_on, reason", [
+    (False, True, "not installed"),
+    (True, False, "disabled (bgcv_clinker=false)"),
+])
+def test_clinker_off(client, monkeypatch, installed, switched_on, reason):
+    """Without the clinker extra, or with BGCV_CLINKER=false, the status says so and comparisons are refused."""
+    import bgc_viewer.app as app_module
+
+    monkeypatch.setattr(app_module, "CLINKER_INSTALLED", installed)
+    monkeypatch.setattr(app_module, "CLINKER_SWITCHED_ON", switched_on)
+    monkeypatch.setattr(app_module, "CLINKER_ENABLED", False)
+    assert json.loads(client.get("/api/status").data)["clinker_enabled"] is False
+
+    response = client.post("/api/clinker", json={"clusters": []})
+    assert response.status_code == 404
+    assert reason in json.loads(response.data)["error"]
+
+
+def test_clinker_on_in_status(client, monkeypatch):
+    import bgc_viewer.app as app_module
+
+    monkeypatch.setattr(app_module, "CLINKER_ENABLED", True)
+    assert json.loads(client.get("/api/status").data)["clinker_enabled"] is True

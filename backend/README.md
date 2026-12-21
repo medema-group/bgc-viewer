@@ -14,6 +14,13 @@ bgc-viewer
 
 This will start the BGC Viewer server, to which you can connect with your web browser.
 
+To also compare selected regions with [clinker](https://github.com/gamcil/clinker), install
+the optional clinker extra, which brings numpy, scipy and Biopython:
+
+```bash
+pip install "bgc-viewer[clinker]"
+```
+
 
 ## Configuration
 
@@ -27,6 +34,10 @@ which you are running the application.
 BGCV_HOST=localhost       # Server host (default: localhost)
 BGCV_PORT=5005            # Server port (default: 5005)
 BGCV_DEBUG_MODE=false     # Enable dev/debug mode (default: false)
+BGCV_CLINKER=true         # clinker comparisons, when installed; 'false' switches them off (default: true)
+BGCV_CLINKER_WORKERS=4    # Processes that align genes for clinker at once (default: one per CPU)
+BGCV_CUSTOM_API=true      # Whether users may connect the viewer to another API (default: true)
+BGCV_ALLOWED_ORIGINS=https://viewer.example.org  # Other websites whose viewer may use this API (default: only localhost)
 ```
 
 ### Public Mode (Multi-user Deployment)
@@ -37,7 +48,7 @@ BGCV_INDEX_FILENAME=attributes.db           # Index database filename (default: 
 BGCV_SECRET_KEY=your-secret-key             # Secret key for session signing (required)
 REDIS_URL=redis://localhost:6379            # Redis URL for session storage (recommended)
 HTTPS_ENABLED=true                          # Enable secure cookies for HTTPS
-BGCV_ALLOWED_ORIGINS=https://yourdomain.com # Allowed CORS origins
+BGCV_ALLOWED_ORIGINS=https://yourdomain.com # Websites whose viewer may use this API (default: all)
 ```
 
 In public mode:

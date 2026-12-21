@@ -70,7 +70,8 @@ cd frontend/
 # Install
 npm install
 
-# Run dev server
+# Run dev server; it uses the API of a backend on port 5005, or on BGCV_PORT when that is set
+# in the environment or the .env file
 npm run dev
 
 # Build
@@ -90,7 +91,7 @@ cd backend/
 # Setup environment and install
 uv venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-uv pip install -e ".[dev]"
+uv pip install -e ".[dev,clinker]"  # clinker is optional, see below
 
 # Set up configuration if required (see below)
 
@@ -112,8 +113,13 @@ which you are running the application.
 BGCV_HOST=localhost              # Server host (default: localhost)
 BGCV_PORT=5005                   # Server port (default: 5005)
 BGCV_DEBUG_MODE=False            # Enable dev/debug mode (default: False)
-BGCV_ALLOWED_ORIGINS=https://yourdomain.com # Allowed CORS origins, relevant when running a public instance
+BGCV_ALLOWED_ORIGINS=https://yourdomain.com # Websites whose frontend may use this API (default: localhost, or all in public mode)
+BGCV_CUSTOM_API=true             # Set to 'false' to keep users from connecting the frontend to another API (default: true)
 HTTPS_ENABLED=false              # Set to 'true' in production with HTTPS
+
+# clinker comparisons of selected regions (needs the clinker extra: pip install "bgc-viewer[clinker]")
+BGCV_CLINKER=true                # Set to 'false' to switch them off (default: on when clinker is installed)
+BGCV_CLINKER_WORKERS=4           # Processes that align genes at once (default: one per CPU)
 
 # Frontend build configuration
 PUBLIC_PATH=/                    # Base path for frontend deployment (default: /). Use '/bgc-viewer/' for subpath deployment.
@@ -137,6 +143,23 @@ SESSION_DIR=/tmp/sessions                   # Session directory for filesystem s
 ```
 
 For more detailed configuration options, see [backend/.env.example](backend/.env.example).
+
+A frontend that is hosted by itself is configured with the `config.json` in its build instead, see
+[Connecting to an API](docs/guide/guide/api-connection.md).
+
+### clinker comparisons (optional)
+
+Selected regions or protoclusters can be compared with [clinker](https://github.com/gamcil/clinker),
+which aligns their genes on the server and links the similar ones. It is an optional extra,
+as it brings numpy, scipy and Biopython:
+
+```bash
+pip install "bgc-viewer[clinker]"
+```
+
+When it is installed, the multi-region view has a **Compare in clinker** button. Set
+`BGCV_CLINKER=false` to switch it off anyway, e.g. on a public instance, where the
+alignments would take the server's CPU time for anyone's requests.
 
 ### Running the Server
 

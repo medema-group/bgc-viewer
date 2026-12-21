@@ -56,6 +56,20 @@ describe('MultiRegionViewer', () => {
   const label = (wrapper: ReturnType<typeof mount>, key: string) =>
     (wrapper.element as HTMLElement).querySelector<SVGGElement>(`[id="${key}-label"]`)!
 
+  it('draws only the solo item, without the bar, and all of them again without it', async () => {
+    const { wrapper, provider } = await mountViewer({ soloKey: items[1].key })
+    expect(wrapper.findAll('.track-label').map(text => text.text())).toEqual(['recB r2'])
+    expect(wrapper.find('.multi-bar').exists()).toBe(false)
+
+    await wrapper.setProps({ soloKey: null })
+    await flushPromises()
+    expect(wrapper.findAll('.track-label').map(text => text.text())).toEqual(['recA r1', 'recB r2'])
+    expect(wrapper.find('.multi-bar').exists()).toBe(true)
+    // The features of both were fetched once, at the start
+    expect(provider.getFeaturesInRanges).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
   it('fetches only the CDS of the item ranges and draws a track for each item', async () => {
     const { wrapper, provider } = await mountViewer()
     expect(provider.getFeaturesInRanges).toHaveBeenCalledTimes(1)

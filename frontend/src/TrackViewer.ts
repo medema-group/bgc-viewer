@@ -1108,8 +1108,11 @@ export class TrackViewer {
   private drawTracks(): void {
     const xz = this.currentTransform.rescaleX(this.x);
 
-    // Update axis
-    this.xAxisGroup.call(d3.axisBottom(xz));
+    // Update axis, with about a tick per 100 px, so its labels don't run into each other
+    // in a narrow viewer
+    const [rangeStart, rangeEnd] = xz.range();
+    const tickCount = Math.max(2, Math.floor(Math.abs(rangeEnd - rangeStart) / 100));
+    this.xAxisGroup.call(d3.axisBottom(xz).ticks(tickCount));
     
     // Add CSS class to axis text for styling
     this.xAxisGroup.selectAll('text')
